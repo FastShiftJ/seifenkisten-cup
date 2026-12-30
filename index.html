@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Seifenkisten-Cup</title>
+<meta name="claude:search" content="Seifenkisten-Cup: ein 3D-Rennspiel im Comic-Stil. Man steuert eine Holzkiste mit Fahrer eine Bergstrecke hinunter, driftet durch Kurven und springt über Schanzen. Diese Fassung ist die Teststrecke für das Fahrgefühl mit Reglern zum Feineinstellen. Bedienung per Tastatur oder Touch.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#34a0eb">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='9' width='24' height='11' rx='2' fill='%23ff8a1f' stroke='%232b1d1a' stroke-width='2.5'/%3E%3Ccircle cx='9' cy='23' r='5' fill='%23ffd23c' stroke='%232b1d1a' stroke-width='2.5'/%3E%3Ccircle cx='23' cy='23' r='5' fill='%23ffd23c' stroke='%232b1d1a' stroke-width='2.5'/%3E%3C/svg%3E">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="ui" data-state="loading">
+  <div id="hud">
+    <div class="clock"><b id="time">0:00,00</b><span id="best"></span></div>
+    <div class="route" aria-hidden="true"><i id="dot"></i></div>
+    <div class="speed"><b id="kmh">0</b><span>km/h</span><div class="charge"><i id="charge"></i></div></div>
+    <div id="msg" role="status"></div>
+  </div>
+  <div id="touch">
+    <div id="pad"><div id="base"><span></span><div id="knob"></div><span></span></div></div>
+    <button id="tBrake" type="button">Bremse</button>
+    <button id="tDrift" type="button">Drift</button>
+  </div>
+  <nav>
+    <button id="bRestart" type="button" aria-label="Neustart"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 3v5h-5"/></svg></button>
+    <button id="bTune" type="button" aria-label="Fahrgefühl einstellen"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.6"/><circle cx="15" cy="17" r="2.6"/></svg></button>
+    <button id="bPause" type="button" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+  </nav>
+  <section id="menu">
+    <h1>Seifenkisten-<br>Cup</h1>
+    <p class="sub">Teststrecke: Wie fährt sich die Kiste?</p>
+    <dl class="keys">
+      <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Lenken</dd></div>
+      <div><dt><kbd>Leertaste</kbd></dt><dd>Drift</dd></div>
+      <div><dt><kbd>↓</kbd></dt><dd>Bremse</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Neustart</dd></div>
+    </dl>
+    <p class="touchhelp">Linker Daumen lenkt: auflegen und seitlich ziehen. Rechts sind Drift und Bremse.</p>
+    <p class="tip">Rollen tut sie von allein. Drift in der Kurve halten, bis der Staub orange wird, dann loslassen: Das gibt Schub.</p>
+    <button id="bStart" class="big" type="button">Los geht’s!</button>
+  </section>
+  <section id="done">
+    <h2 id="doneTitle">Im Ziel!</h2>
+    <p class="result" id="doneTime"></p>
+    <p id="doneInfo"></p>
+    <button id="bAgain" class="big" type="button">Nochmal</button>
+  </section>
+  <section id="pause">
+    <h2>Pause</h2>
+    <button id="bResume" class="big" type="button">Weiter</button>
+    <button id="bPRestart" type="button" class="alt">Neustart</button>
+  </section>
+  <section id="tune">
+    <header><h2>Fahrgefühl</h2><button id="bTuneClose" class="big" type="button">Weiterfahren</button></header>
+    <div id="sliders" class="scroll"></div>
+    <footer><button id="bReset" type="button" class="alt">Standard</button><button id="bCopy" type="button" class="alt">Werte kopieren</button><output id="copyOut"></output></footer>
+  </section>
+  <div id="load">Kiste wird zusammengenagelt …</div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
