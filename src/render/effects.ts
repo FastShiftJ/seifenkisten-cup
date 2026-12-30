@@ -4,7 +4,7 @@ import type { Kart } from '../physics/kart';
 import { outlineMat, textTexture } from './toon';
 
 interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; g: number }
-const MAX = 260;
+const MAX = 320;
 
 /** Comic-Staubwölkchen, Driftspuren, Lautmalerei und Tempolinien. */
 export class Effects {
@@ -82,6 +82,16 @@ export class Effects {
     this.words.push({ s, age: 0, v: 1.4 });
   }
 
+  /** Sparsamer Staub für Gegner. */
+  trail(k: Kart, root: THREE.Object3D, dt: number) {
+    if (!k.grounded || k.speed < 5 || root.position.distanceTo(this.camera.position) > 45) return;
+    const rate = k.drifting ? 16 : k.where.onRoad ? 4 : 12;
+    if (Math.random() > rate * dt) return;
+    const wh = k.wheels[Math.random() < 0.5 ? 2 : 3];
+    const w = _v.set(wh.mount.x, wh.mount.y - wh.drop - 0.25, wh.mount.z - 0.2).applyMatrix4(root.matrixWorld);
+    this.puff(w.x, w.y, w.z, k.vel.x * 0.25, 1.2, k.vel.z * 0.25, k.drifting ? 0.2 : 0.14, 0.5, k.drifting ? [0xfff6e3, 0xffd23c, 0xff8a1f][k.driftLevel] : k.where.onRoad ? 0xf7e2b8 : 0xc8ee8e);
+  }
+
   update(kart: Kart, root: THREE.Object3D, dt: number) {
     // --- Staub von den Rädern
     const lvl = kart.driftLevel;
@@ -145,7 +155,7 @@ export class Effects {
     });
 
     // --- Tempolinien
-    const want = clamp((kart.speed - 23) / 9, 0, 0.55) + (kart.boostTime > 0 ? 0.5 : 0);
+    const want = clamp((kart.speed - 23) / 9, 0, 0.55) + (kart.boostTime > 0 ? 0.5 : 0) + kart.draft * 0.5;
     this.streakAmt += (Math.min(1, want) - this.streakAmt) * Math.min(1, dt * 6);
     this.streaks.visible = this.streakAmt > 0.03;
     if (this.streaks.visible) {

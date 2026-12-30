@@ -41,6 +41,7 @@ const _q = new Quaternion(), _t = new Vector3();
 
 export class Kart {
   readonly body: RAPIER.RigidBody;
+  private readonly collider: RAPIER.Collider;
   readonly wheels: Wheel[];
 
   // Zustand (Welt)
@@ -64,6 +65,12 @@ export class Kart {
   boostTime = 0;
   pushing = false;    // Fahrer schiebt mit den Füßen an
   frozen = true;      // vor dem Start
+  /** 0..1 Windschatten, von der Rennlogik gesetzt */
+  draft = 0;
+  /** Tempofaktor für Gegner (1 = wie der Spieler) */
+  pace = 1;
+  /** Sekunden ohne Zusammenstoß mit anderen Kisten */
+  ghost = 0;
   where: Where;
   /** Querbeschleunigung für das Wackeln */
   readonly accel = new Vector3();
@@ -80,7 +87,7 @@ export class Kart {
       RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setCanSleep(false)
         .setAdditionalMassProperties(MASS, { x: 0, y: -0.12, z: 0 }, { x: 75, y: 85, z: 42 }, { x: 0, y: 0, z: 0, w: 1 }),
     );
-    world.createCollider(
+    this.collider = world.createCollider(
       RAPIER.ColliderDesc.roundCuboid(HALF.x, HALF.y - 0.1, HALF.z - 0.1, 0.1)
         .setDensity(0).setFriction(0.12).setRestitution(0.25).setCollisionGroups(GROUPS.kart),
       this.body,
@@ -93,9 +100,9 @@ export class Kart {
     this.placeAt(track.def.startS, 0, 0);
   }
 
-  placeAt(s: number, u: number, speed: number) {
-    const p = this.track.pos(s, u);
-    const ahead = this.track.pos(s + 1.5, u), behind = this.track.pos(s - 1.5, u);
+  placeAt(s: number, u: number, speed: number, branch = -1) {
+    const p = this.track.pos(s, u, branch);
+    const ahead = this.track.pos(s + 1.5, u, branch), behind = this.track.pos(s - 1.5, u, branch);
     const f = _v.set(ahead.x - behind.x, ahead.y - behind.y, ahead.z - behind.z).normalize();
     const pitch = -Math.asin(clamp(f.y, -1, 1));
     _q.setFromAxisAngle(_t.set(0, 1, 0), p.heading).multiply(new Quaternion().setFromAxisAngle(_t.set(1, 0, 0), pitch));
@@ -105,7 +112,8 @@ export class Kart {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.drifting = this.driftTime = this.boostTime = this.stun = this.stuck = this.airTime = this.steer = this.hitSteps = 0;
     for (const w of this.wheels) w.compress = 0;
-    this.where = this.track.locate(p.x, p.z, s);
+    this.draft = this.ghost = 0;
+    this.where = this.track.locate(p.x, p.z, this.track.along(branch, s).s);
     this.read();
     this.prevPos.copy(this.pos);
     this.prevQuat.copy(this.quat);
@@ -113,7 +121,10 @@ export class Kart {
   }
 
   respawn() {
-    this.placeAt(clamp(this.where.s - 4, this.track.def.startS, this.track.length - 30), 0, 7);
+    const w = this.where;
+    if (w.branch >= 0) this.placeAt(Math.max(2, w.d - 4), 0, 7, w.branch);
+    else this.placeAt(clamp(w.s - 4, this.track.def.startS, this.track.length - 30), 0, 7);
+    this.ghost = 1.6;
     this.events.push({ type: 'respawn' });
   }
 
@@ -135,6 +146,9 @@ export class Kart {
 
     this.steer = lerp(this.steer, clamp(input.steer, -1, 1), damp(t.steerResponse * 1.3, dt));
     this.stun = Math.max(0, this.stun - dt);
+    const g = this.ghost > 0 ? GROUPS.ghost : GROUPS.kart;
+    if (this.collider.collisionGroups() !== g) this.collider.setCollisionGroups(g);
+    this.ghost = Math.max(0, this.ghost - dt);
 
     const contacts = this.suspension(dt);
     const wasGrounded = this.grounded;
@@ -225,8 +239,8 @@ export class Kart {
       v.addScaledVector(f, -vf).addScaledVector(left, -vl);
       vf = vl = 0;
     } else {
-      if (f.y < 0) a += -f.y * t.gravity * t.slopeBoost;
-      a -= Math.sign(vf) * (0.25 + t.drag * vf * vf + rough * 0.16 * Math.abs(vf));
+      if (f.y < 0) a += -f.y * t.gravity * t.slopeBoost * this.pace;
+      a -= Math.sign(vf) * (0.25 + (t.drag / (this.pace * this.pace)) * (1 - 0.35 * this.draft) * vf * vf + rough * 0.16 * Math.abs(vf));
       if (input.brake) {
         if (vf > 0.8) a -= t.brake * gripMul;
         else if (vf > -3.5) { a -= 7; this.pushing = true; }
@@ -234,6 +248,7 @@ export class Kart {
         a += 6.5 * (1 - Math.max(0, vf) / 7);
         this.pushing = vf < 5;
       }
+      if (vf > 6) a += 2.6 * this.draft;
       if (this.boostTime > 0) {
         this.boostTime -= dt;
         a += t.boost * (vf < 34 ? 1 : 0);
@@ -255,7 +270,8 @@ export class Kart {
     const steerL = -this.steer; // + = links
     let yawRate: number, yawResp = t.steerResponse;
     if (this.drifting) {
-      this.driftTime += dt;
+      // auf der Wiese lädt der Drift kaum
+      this.driftTime += dt * (rough ? 0.25 : 1);
       const dir = this.drifting;
       const inward = clamp(steerL * dir, -1, 1);
       const turn = lerp(0.35, 1.45, (inward + 1) / 2) * dir;
@@ -363,7 +379,7 @@ export class Kart {
 
     // Rettung: umgekippt, festgefahren oder weit draußen
     const flipped = this.up.y < 0.35;
-    const lost = Math.abs(this.where.u) > 32 || this.pos.y < this.track.heightAt(this.pos.x, this.pos.z) - 2;
+    const lost = Math.abs(this.where.u) - this.where.hw > 27 || this.pos.y < this.track.heightAt(this.pos.x, this.pos.z) - 2;
     this.stuck = flipped ? this.stuck + DT : 0;
     if (this.stuck > 1.2 || lost) this.respawn();
   }

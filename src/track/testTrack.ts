@@ -4,6 +4,7 @@ import type { TrackDef } from './track';
  * Teststrecke: jeder Abschnitt prüft genau eine Sache am Fahrgefühl.
  */
 export const testTrack: TrackDef = {
+  id: 'test',
   name: 'Teststrecke',
   seed: 7,
   startHeight: 170,

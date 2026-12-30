@@ -21,8 +21,20 @@ await p.goto(url);
 await p.waitForSelector('[data-state=menu]', { timeout: 60000 });
 await p.waitForTimeout(500);
 await shot('menu');
-if (kind === 'desktop') await p.click('#bStart'); else await p.tap('#bStart');
-await sim(2.5);
+const press = (q) => (kind === 'desktop' ? p.click(q) : p.tap(q));
+// 1) Rennen gegen fünf Gegner
+await press('#bStart'); await sim(1.6); await shot('countdown'); await sim(2.6);
+let r = await g(() => ({ n: __game.race.racers.length, place: __game.race.player.place, state: __game.state, v: __game.race.racers.map((x) => +x.kart.speed.toFixed(1)) }));
+const asp = await g(() => Math.abs(__game.ses.cam.aspect - innerWidth / innerHeight));
+ok('Bild unverzerrt', asp < 0.01, asp.toFixed(3));
+ok('Rennen läuft mit 6 Kisten', r.state === 'race' && r.n === 6 && r.v.every((v) => v > 1), JSON.stringify(r));
+await g(() => { const { race } = __game; race.racers.forEach((x, i) => x.kart.placeAt(1405 + i * 6, i % 2 ? 3 : -3, 20)); });
+await sim(4.5); await p.waitForTimeout(300);
+r = await g(() => ({ state: __game.state, rows: document.querySelectorAll('#ranks li').length, title: document.getElementById('doneTitle').textContent }));
+ok('Ergebnistafel mit 6 Plätzen', r.state === 'done' && r.rows === 6, JSON.stringify(r)); await shot('ergebnis');
+await press('#bMenu2'); await p.waitForSelector('[data-state=menu]');
+// 2) Teststrecke
+await press('#bTest'); await p.waitForSelector('[data-state=count]'); await sim(2.5);
 ok('Start', (await st()).state === 'race');
 await g(() => __game.kart.placeAt(30, 0, 15));
 
@@ -41,7 +53,7 @@ if (kind === 'desktop') {
   ok('Regler wirkt', await g(() => __game.kart.tune.steerG > 25)); await p.keyboard.press('KeyT');
   await p.reload(); await p.waitForSelector('[data-state=menu]');
   ok('Regler bleibt gespeichert', await g(() => __game.kart.tune.steerG > 25));
-  await p.keyboard.press('Enter'); await sim(2.5); await g(() => __game.kart.placeAt(1070, 0, 18)); await sim(2);
+  await p.click('#bTest'); await p.waitForSelector('[data-state=count]'); await sim(2.5); await g(() => __game.kart.placeAt(1070, 0, 18)); await sim(2);
   ok('Ziel', (await st()).state === 'done'); await p.waitForTimeout(700); await shot('ziel');
   ok('Bestzeit gespeichert', await g(() => !!localStorage.getItem('seifenkisten:best:test')));
   await p.keyboard.press('Enter'); await p.waitForTimeout(100); ok('Nochmal', (await st()).state === 'count' && (await st()).parts === 6);

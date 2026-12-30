@@ -14,11 +14,11 @@ await p.waitForTimeout(1500);
 await p.screenshot({ path: 'shots/00-menu.png' });
 await p.goto(`http://localhost:${port}/?debug&auto`);
 await p.waitForSelector('[data-state=count]', { timeout: 60000 });
-const at = [[2, 'count'], [3.5, 'start'], [9, 'kurve'], [4, 'ballen'], [3, 'drift'], [1.2, 'drift2'], [1, 'drift3'], [3.2, 'sprung'], [0.5, 'sprung2'], [4, 'c'], [8, 'd'], [9, 'e'], [3.4, 'f'], [0.6, 'g'], [4, 'h'], [6, 'ziel']];
+const at = [[1.5, 'count'], [4, 'start'], [6, 'a'], [5, 'b'], [4, 'c'], [3, 'd'], [4, 'e'], [6, 'f'], [8, 'g'], [6, 'h'], [7, 'i'], [9, 'j'], [8, 'k'], [6, 'l'], [7, 'ziel']];
 let i = 1;
 for (const [s, n] of at) {
   await p.evaluate((x) => { __game.sim(x); __game.setPaused(true); document.getElementById('ui').classList.remove('paused'); }, s);
-  const inf = await p.evaluate(() => ({ s: +__game.kart.where.s.toFixed(0), u: +__game.kart.where.u.toFixed(1), v: +__game.kart.speed.toFixed(1), state: __game.state, t: +__game.time.toFixed(1), calls: __game.renderer.info.render.calls, tris: __game.renderer.info.render.triangles }));
+  const inf = await p.evaluate(() => ({ platz: __game.race.player.place, s: +__game.kart.where.s.toFixed(0), u: +__game.kart.where.u.toFixed(1), v: +__game.kart.speed.toFixed(1), state: __game.state, t: +__game.time.toFixed(1), calls: __game.renderer.info.render.calls, tris: __game.renderer.info.render.triangles }));
   await p.screenshot({ path: `shots/${String(i++).padStart(2, '0')}-${n}.png` });
   console.log(n, JSON.stringify(inf));
   await p.evaluate(() => __game.setPaused(false));

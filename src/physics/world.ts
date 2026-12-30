@@ -12,6 +12,8 @@ export const GROUPS = {
   kart: groups(G_KART, G_GROUND | G_KART | G_PROP | G_SOLID),
   prop: groups(G_PROP, G_GROUND | G_KART | G_PROP | G_DEBRIS | G_SOLID),
   debris: groups(G_DEBRIS, G_GROUND | G_PROP | G_SOLID),
+  /** kurz nach dem Zurücksetzen: fährt durch andere hindurch */
+  ghost: groups(G_KART, G_GROUND | G_SOLID),
   wheelRay: groups(G_KART, G_GROUND),
 };
 
@@ -64,6 +66,10 @@ export class PhysicsWorld {
       this.world.createCollider(c.setTranslation(x, y, z).setFriction(0.1).setRestitution(0.4).setCollisionGroups(GROUPS.solid));
     for (const t of [...this.track.pines, ...this.track.trees]) fixed(R.ColliderDesc.cylinder(2, 0.32 * t.size), t.x, t.y + 2, t.z);
     for (const t of this.track.rocks) fixed(R.ColliderDesc.ball(1.0 * t.size), t.x, t.y + 0.2, t.z);
+    for (const b of this.track.def.barns ?? []) {
+      const p = this.track.pos(b.s, b.u);
+      this.world.createCollider(R.ColliderDesc.cuboid(4.2, 3, 5.4).setTranslation(p.x, p.y + 3, p.z).setRotation(yawQuat(p.heading + b.yaw)).setFriction(0.1).setCollisionGroups(GROUPS.solid));
+    }
     for (const s of [this.track.def.startS, this.track.def.finishS]) for (const side of [-1, 1]) {
       const p = this.track.pos(s, side * (this.track.at(s).hw + 1.1));
       fixed(R.ColliderDesc.cylinder(3, 0.25), p.x, p.y + 3, p.z);
@@ -71,13 +77,13 @@ export class PhysicsWorld {
   }
 
   private addProp(def: PropDef) {
-    const at = this.track.pos(def.s, def.u);
+    const at = this.track.pos(def.s, def.u, def.cut);
     const yaw = at.heading + (def.yaw ?? 0);
     const R = RAPIER;
     if (def.kind === 'ramp') {
       const { w = 5, l = 6, h = 1.3 } = def;
       // Keil: Vorderkante bündig im Boden, folgt dem Gefälle der Strecke
-      const a = this.track.pos(def.s - l / 2, def.u), b = this.track.pos(def.s + l / 2, def.u);
+      const a = this.track.pos(def.s - l / 2, def.u, def.cut), b = this.track.pos(def.s + l / 2, def.u, def.cut);
       const body = this.world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(at.x, at.y, at.z).setRotation(yawQuat(yaw)));
       const y0 = a.y - at.y, y1 = b.y - at.y, x = w / 2, z = l / 2;
       const pts = new Float32Array([

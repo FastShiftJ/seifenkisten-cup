@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Seifenkisten-Cup</title>
-<meta name="claude:search" content="Seifenkisten-Cup: ein 3D-Rennspiel im Comic-Stil. Man steuert eine Holzkiste mit Fahrer eine Bergstrecke hinunter, driftet durch Kurven und springt über Schanzen. Diese Fassung ist die Teststrecke für das Fahrgefühl mit Reglern zum Feineinstellen. Bedienung per Tastatur oder Touch.">
+<meta name="claude:search" content="Seifenkisten-Cup: ein 3D-Rennspiel im Comic-Stil. Man steuert eine Holzkiste mit Fahrer eine Bergstrecke hinunter, driftet durch Kurven und springt über Schanzen. Rennen gegen fünf eigenwillige Gegner mit Abkürzungen, Hühnern und Windschatten, dazu eine Teststrecke mit Reglern fürs Fahrgefühl. Bedienung per Tastatur oder Touch.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,8 +14,9 @@
 <canvas id="view"></canvas>
 <div id="ui" data-state="loading">
   <div id="hud">
-    <div class="clock"><b id="time">0:00,00</b><span id="best"></span></div>
-    <div class="route" aria-hidden="true"><i id="dot"></i></div>
+    <div class="clock"><div id="place"><b id="placeN">6</b><span>/6</span></div><b id="time">0:00,00</b><span id="best"></span></div>
+    <div class="route" id="route" aria-hidden="true"></div>
+    <div id="draft">Windschatten</div>
     <div class="speed"><b id="kmh">0</b><span>km/h</span><div class="charge"><i id="charge"></i></div></div>
     <div id="msg" role="status"></div>
   </div>
@@ -31,7 +32,7 @@
   </nav>
   <section id="menu">
     <h1>Seifenkisten-<br>Cup</h1>
-    <p class="sub">Teststrecke: Wie fährt sich die Kiste?</p>
+    <p class="sub">Hühnerhof-Hang: sechs Kisten, ein Berg, sehr viele Hühner.</p>
     <dl class="keys">
       <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Lenken</dd></div>
       <div><dt><kbd>Leertaste</kbd></dt><dd>Drift</dd></div>
@@ -39,19 +40,21 @@
       <div><dt><kbd>R</kbd></dt><dd>Neustart</dd></div>
     </dl>
     <p class="touchhelp">Linker Daumen lenkt: auflegen und seitlich ziehen. Rechts sind Drift und Bremse.</p>
-    <p class="tip">Rollen tut sie von allein. Drift in der Kurve halten, bis der Staub orange wird, dann loslassen: Das gibt Schub.</p>
-    <button id="bStart" class="big" type="button">Los geht’s!</button>
+    <p class="tip">Rollen tut sie von allein. Drift in der Kurve halten, bis der Staub orange wird, dann loslassen: Das gibt Schub. Dicht hinter anderen saugt dich der Windschatten mit.</p>
+    <div class="btns"><button id="bStart" class="big" type="button">Rennen fahren</button><button id="bTest" class="alt" type="button">Teststrecke</button></div>
   </section>
   <section id="done">
     <h2 id="doneTitle">Im Ziel!</h2>
     <p class="result" id="doneTime"></p>
     <p id="doneInfo"></p>
-    <button id="bAgain" class="big" type="button">Nochmal</button>
+    <ol id="ranks"></ol>
+    <div class="btns"><button id="bAgain" class="big" type="button">Nochmal</button><button id="bMenu2" class="alt" type="button">Menü</button></div>
   </section>
   <section id="pause">
     <h2>Pause</h2>
     <button id="bResume" class="big" type="button">Weiter</button>
     <button id="bPRestart" type="button" class="alt">Neustart</button>
+    <button id="bMenu" type="button" class="alt">Zum Menü</button>
   </section>
   <section id="tune">
     <header><h2>Fahrgefühl</h2><button id="bTuneClose" class="big" type="button">Weiterfahren</button></header>

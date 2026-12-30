@@ -1,4 +1,4 @@
-import { clamp, lerp, noise2, rng, smoothstep } from '../core/math';
+import { clamp, lerp, noise2, rng, smoothstep, wrapAngle } from '../core/math';
 
 /** Ein Streckenabschnitt: Länge, Kurvenwinkel (+ = links), Gefälle in %. */
 export interface Segment {
@@ -18,11 +18,26 @@ export interface PropDef {
   s: number;
   u: number;
   yaw?: number;
+  /** Nummer der Abkürzung; s zählt dann entlang der Abkürzung */
+  cut?: number;
   /** nur Rampen */
   w?: number; l?: number; h?: number;
 }
 
+/** Abkürzung: schmaler Pfad, der die Strecke bei `from` verlässt und bei `to` wieder trifft. */
+export interface CutDef {
+  from: number; to: number;
+  /** seitlicher Versatz an Abzweig und Einmündung (+ = links) */
+  u0: number; u1: number;
+  width: number;
+  /** wie weit der Pfad der Straße an den Enden folgt (m) */
+  t0?: number; t1?: number;
+}
+export interface FlockDef { s: number; u: number; n: number; spread: number }
+export interface BarnDef { s: number; u: number; yaw: number }
+
 export interface TrackDef {
+  id: string;
   name: string;
   seed: number;
   startHeight: number;
@@ -30,6 +45,10 @@ export interface TrackDef {
   finishS: number;
   segments: Segment[];
   props: PropDef[];
+  cuts?: CutDef[];
+  /** Hühnerscharen */
+  flocks?: FlockDef[];
+  barns?: BarnDef[];
 }
 
 export interface Sample {
@@ -48,7 +67,13 @@ export interface Where {
   heading: number;
   curv: number;
   onRoad: boolean;
+  /** -1 = Hauptstrecke, sonst Nummer der Abkürzung */
+  branch: number;
+  /** Meter entlang des aktuellen Wegs (auf der Hauptstrecke = s) */
+  d: number;
 }
+
+export interface Cut { def: CutDef; samples: Sample[]; length: number }
 
 export const CELL = 1.5;
 const CORRIDOR = 46;
@@ -71,6 +96,9 @@ export class Track {
   readonly latU: Float32Array;
   readonly alongS: Float32Array;
   readonly halfW: Float32Array;
+  /** Abstand zum Rand der nächsten Abkürzung (negativ = darauf) */
+  readonly cutEdge: Float32Array;
+  readonly cuts: Cut[] = [];
   /** Bäume und Felsen: fest, mit Kollision */
   readonly pines: Deco[] = [];
   readonly trees: Deco[] = [];
@@ -97,7 +125,10 @@ export class Track {
     this.latU = new Float32Array(n).fill(FAR);
     this.alongS = new Float32Array(n);
     this.halfW = new Float32Array(n).fill(5);
+    this.cutEdge = new Float32Array(n).fill(99);
+    for (const c of def.cuts ?? []) this.cuts.push(this.buildCut(c));
     this.buildTerrain();
+    for (const c of this.cuts) this.carveCut(c);
     this.scatter();
   }
 
@@ -110,6 +141,7 @@ export class Track {
       const x = this.x0 + (gi + r()) * CELL, z = this.z0 + (gj + r()) * CELL;
       const dense = noise2(x * 0.03 + 9, z * 0.03);
       const pick = r(), size = 0.8 + r() * 0.7, yaw = r() * 6.28;
+      if (this.cutEdge[id] < 4 || (this.def.barns ?? []).some((b) => { const q = this.at(b.s); return Math.hypot(q.x + Math.cos(q.heading) * b.u - x, q.z - Math.sin(q.heading) * b.u - z) < 11; })) continue;
       if (gap < 9 || (gap > 60 && r() < 0.5) || pick > 0.33 + dense * 0.35) continue;
       const d = { x, y: this.heightAt(x, z) - 0.15, z, size, yaw };
       if (pick < 0.035) this.rocks.push(d);
@@ -120,6 +152,8 @@ export class Track {
       const p = this.at(s);
       if (Math.abs(p.curv) < 0.026) continue;
       const out = -Math.sign(p.curv);
+      const q = this.pos(s, out * (p.hw + 3.6));
+      if (this.cutEdge[this.cell(q.x, q.z)] < 3) continue;
       this.signs.push({ kind: 'sign', s, u: out * (p.hw + 3.6), yaw: Math.PI + out * 0.35 });
     }
   }
@@ -148,6 +182,71 @@ export class Track {
       z += Math.cos(th);
       th += k[i] / 2;
       y -= sl[i];
+    }
+  }
+
+  /** Rasterindex zu einer Weltposition. */
+  cell(x: number, z: number) {
+    const i = clamp(Math.round((x - this.x0) / CELL), 0, this.nx - 1), j = clamp(Math.round((z - this.z0) / CELL), 0, this.nz - 1);
+    return j * this.nx + i;
+  }
+
+  /** Hermite-Kurve zwischen zwei Punkten der Strecke, in 1-m-Schritten. */
+  private buildCut(def: CutDef): Cut {
+    const a = this.at(def.from), b = this.at(def.to);
+    const ax = a.x + Math.cos(a.heading) * def.u0, az = a.z - Math.sin(a.heading) * def.u0;
+    const bx = b.x + Math.cos(b.heading) * def.u1, bz = b.z - Math.sin(b.heading) * def.u1;
+    const L = Math.hypot(bx - ax, bz - az), k0 = def.t0 ?? L, k1 = def.t1 ?? L;
+    const raw: { x: number; z: number }[] = [];
+    for (let i = 0; i <= 400; i++) {
+      const t = i / 400, t2 = t * t, t3 = t2 * t;
+      const h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = -2 * t3 + 3 * t2, h3 = t3 - t2;
+      raw.push({
+        x: h0 * ax + h1 * k0 * Math.sin(a.heading) + h2 * bx + h3 * k1 * Math.sin(b.heading),
+        z: h0 * az + h1 * k0 * Math.cos(a.heading) + h2 * bz + h3 * k1 * Math.cos(b.heading),
+      });
+    }
+    const pts = [raw[0]];
+    let need = 1;
+    for (let i = 1; i < raw.length; i++) {
+      let p = raw[i - 1];
+      const q = raw[i];
+      let d = Math.hypot(q.x - p.x, q.z - p.z);
+      while (d >= need) {
+        const f = need / d;
+        p = { x: lerp(p.x, q.x, f), z: lerp(p.z, q.z, f) };
+        pts.push(p); d -= need; need = 1;
+      }
+      need -= d;
+    }
+    const n = pts.length, samples: Sample[] = [];
+    for (let i = 0; i < n; i++) {
+      const p = pts[Math.max(0, i - 1)], q = pts[Math.min(n - 1, i + 1)];
+      let heading = Math.atan2(q.x - p.x, q.z - p.z);
+      if (i) heading = samples[i - 1].heading + wrapAngle(heading - samples[i - 1].heading);
+      const t = i / (n - 1);
+      samples.push({ x: pts[i].x, z: pts[i].z, y: lerp(a.y, b.y, t), heading, s: lerp(def.from, def.to, t), hw: def.width / 2, curv: 0 });
+    }
+    for (let i = 1; i < n - 1; i++) samples[i].curv = (samples[i + 1].heading - samples[i - 1].heading) / 2;
+    return { def, samples, length: n - 1 };
+  }
+
+  private carveCut(c: Cut) {
+    const R = 24, r = Math.ceil(R / CELL), near = new Map<number, { d: number; y: number }>();
+    for (const p of c.samples) {
+      const ci = Math.round((p.x - this.x0) / CELL), cj = Math.round((p.z - this.z0) / CELL);
+      for (let j = Math.max(0, cj - r); j <= Math.min(this.nz - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(this.nx - 1, ci + r); i++) {
+        const d = Math.hypot(this.x0 + i * CELL - p.x, this.z0 + j * CELL - p.z), id = j * this.nx + i, o = near.get(id);
+        if (!o || d < o.d) near.set(id, { d, y: p.y });
+      }
+    }
+    const hw = c.def.width / 2;
+    for (const [id, { d, y }] of near) {
+      this.cutEdge[id] = Math.min(this.cutEdge[id], d - hw);
+      const over = Math.max(0, d - hw - 0.6);
+      const guard = smoothstep(this.halfW[id] + 0.3, this.halfW[id] + 5, Math.abs(this.latU[id]));
+      const w = (1 - smoothstep(hw + 3, hw + 16, d)) * guard;
+      this.heights[id] = lerp(this.heights[id], y + Math.min(5, 0.06 * over * over), w);
     }
   }
 
@@ -232,10 +331,23 @@ export class Track {
   }
 
   /** Weltposition zu (s, u). */
-  pos(s: number, u: number) {
-    const p = this.at(s);
+  pos(s: number, u: number, branch = -1) {
+    const p = this.along(branch, s);
     const x = p.x + Math.cos(p.heading) * u, z = p.z - Math.sin(p.heading) * u;
     return { x, y: this.heightAt(x, z), z, heading: p.heading };
+  }
+
+  /** Punkt d Meter entlang eines Wegs. Hinter dem Ende einer Abkürzung geht es auf der Strecke weiter. */
+  along(branch: number, d: number): Sample {
+    if (branch < 0) return this.at(d);
+    const c = this.cuts[branch];
+    if (d >= c.length) return this.at(c.def.to + d - c.length);
+    const f = Math.max(0, d), i = Math.min(Math.floor(f), c.length - 1), t = f - i;
+    const a = c.samples[i], b = c.samples[i + 1];
+    return {
+      x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t), heading: lerp(a.heading, b.heading, t),
+      s: lerp(a.s, b.s, t), hw: a.hw, curv: lerp(a.curv, b.curv, t),
+    };
   }
 
   /**
@@ -254,7 +366,23 @@ export class Track {
     }
     const q = this.project(x, z, bi);
     const p = this.at(q.s);
-    return { s: q.s, u: q.u, hw: q.hw, heading: p.heading, curv: p.curv, onRoad: Math.abs(q.u) < q.hw + 0.4 };
+    const main: Where = { s: q.s, u: q.u, hw: q.hw, heading: p.heading, curv: p.curv, onRoad: Math.abs(q.u) < q.hw + 0.4, branch: -1, d: q.s };
+    if (main.onRoad) return main;
+    let out = main, gap = Math.abs(q.u) - q.hw;
+    this.cuts.forEach((c, k) => {
+      if (hint >= 0 && (hint < c.def.from - 20 || hint > c.def.to + 20)) return;
+      let ci = 0, cd = Infinity;
+      for (let i = 0; i < c.samples.length; i++) {
+        const d = (x - c.samples[i].x) ** 2 + (z - c.samples[i].z) ** 2;
+        if (d < cd) { cd = d; ci = i; }
+      }
+      const a = c.samples[ci], g = Math.sqrt(cd) - a.hw;
+      if (g >= gap) return;
+      gap = g;
+      const u = (x - a.x) * Math.cos(a.heading) - (z - a.z) * Math.sin(a.heading);
+      out = { s: a.s, u, hw: a.hw, heading: a.heading, curv: a.curv, onRoad: g < 0.4, branch: k, d: ci };
+    });
+    return out;
   }
 
   /** Höhe exakt wie das Dreiecksnetz (gleiche Diagonale wie Grafik/Rapier). */

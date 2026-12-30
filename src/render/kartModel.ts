@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Spring, clamp, damp, lerp } from '../core/math';
 import { WHEEL_R, type Kart } from '../physics/kart';
 import { GROUPS } from '../physics/world';
+import { PLAYER_LOOK, type Look } from '../race/personas';
 import { PAL, ball, box, cartoon, cyl, textTexture, type Piece } from './toon';
 
 interface Loose {
@@ -36,78 +37,41 @@ export class KartModel {
   private lean = 0;
   private time = 0;
 
-  constructor(private scene: THREE.Scene, private kart: Kart, private world: RAPIER.World) {
-    this.buildBody();
+  /** simple = Gegner: weniger Einzelteile, damit sechs Kisten flüssig bleiben */
+  constructor(private scene: THREE.Scene, private kart: Kart, private world: RAPIER.World, private look: Look = PLAYER_LOOK, private simple = false) {
+    this.chassis.add(cartoon(framePieces(look)));
     this.buildDriver();
     this.buildWheels();
     this.buildLoose();
     this.root.add(this.chassis);
     scene.add(this.root);
-    this.root.traverse((o) => { o.frustumCulled = false; });
-  }
-
-  private buildBody() {
-    const P: Piece[] = [];
-    // Boden + schiefe Planken
-    P.push({ g: box(0.98, 0.1, 2.1), c: PAL.woodDark, p: [0, -0.2, 0] });
-    const plank = (side: number, y: number, c: number, rz: number, len: number) =>
-      P.push({ g: box(0.08, 0.2, len), c, p: [side * 0.49, y, -0.08], r: [rz, 0, side * -0.06] });
-    plank(1, -0.05, PAL.wood, 0.02, 1.86); plank(1, 0.16, PAL.woodLight, -0.03, 1.8);
-    plank(-1, -0.05, PAL.woodLight, -0.02, 1.84); plank(-1, 0.16, PAL.wood, 0.035, 1.88);
-    P.push({ g: box(1.0, 0.42, 0.08), c: PAL.wood, p: [0, 0.06, -1.0], r: [-0.1, 0, 0.02] });
-    // Schnauze mit orangefarbener Haube
-    P.push({ g: box(0.92, 0.3, 0.5), c: PAL.orange, p: [0, 0.02, 0.86], r: [0.16, 0, 0] });
-    P.push({ g: box(0.24, 0.31, 0.52), c: PAL.cream, p: [0, 0.03, 0.86], r: [0.16, 0, 0], flat: true });
-    P.push({ g: box(1.0, 0.36, 0.08), c: PAL.woodDark, p: [0, 0.09, 0.58], r: [0.1, 0, 0] });
-    // Rückenlehne: alte Stuhllehne
-    P.push({ g: box(0.72, 0.5, 0.07), c: PAL.red, p: [0, 0.42, -0.72], r: [-0.18, 0, 0] });
-    P.push({ g: box(0.62, 0.1, 0.5), c: PAL.red, p: [0, 0.0, -0.45] });
-    // Achsen
-    P.push({ g: cyl(0.045, 0.045, 1.3, 7), c: PAL.dark, p: [0, -0.26, -0.78], r: [0, 0, Math.PI / 2], flat: true });
-    P.push({ g: cyl(0.045, 0.045, 1.3, 7), c: PAL.dark, p: [0, -0.26, 0.78], r: [0, 0, Math.PI / 2], flat: true });
-    // Nägel
-    for (const x of [-0.545, 0.545]) for (const z of [-0.85, 0.72]) P.push({ g: ball(0.035, 6, 5), c: PAL.metal, p: [x, 0.16, z], flat: true });
-    this.chassis.add(cartoon(P));
+    if (!simple) this.root.traverse((o) => { o.frustumCulled = false; });
   }
 
   private buildDriver() {
-    const d = this.driver;
-    d.position.set(0, 0.1, -0.42);
+    const d = this.driver, L = this.look, h = this.head;
+    d.position.set(0, L.frame === 'sofa' ? 0.2 : 0.1, -0.42);
     d.add(cartoon([
-      { g: capsule(0.23, 0.26), c: PAL.blue, p: [0, 0.3, 0] },
-      { g: cyl(0.2, 0.22, 0.1, 12), c: PAL.orange, p: [0, 0.57, 0] },
-      { g: capsule(0.08, 0.34), c: PAL.blue, p: [0.25, 0.36, 0.26], r: [1.25, 0, 0.12] },
-      { g: capsule(0.08, 0.34), c: PAL.blue, p: [-0.25, 0.36, 0.26], r: [1.25, 0, -0.12] },
+      { g: capsule(0.23, 0.26), c: L.suit, p: [0, 0.3, 0] },
+      { g: cyl(0.2, 0.22, 0.1, 12), c: L.main, p: [0, 0.57, 0] },
+      { g: capsule(0.08, 0.34), c: L.suit, p: [0.25, 0.36, 0.26], r: [1.25, 0, 0.12] },
+      { g: capsule(0.08, 0.34), c: L.suit, p: [-0.25, 0.36, 0.26], r: [1.25, 0, -0.12] },
       { g: ball(0.1, 8, 6), c: PAL.cream, p: [0.21, 0.3, 0.52] },
       { g: ball(0.1, 8, 6), c: PAL.cream, p: [-0.21, 0.3, 0.52] },
     ]));
-    const h = this.head;
     h.position.set(0, 0.68, 0.02);
-    h.add(cartoon([
-      { g: ball(0.27, 16, 12), c: PAL.skin, p: [0, 0.2, 0] },
-      { g: new THREE.SphereGeometry(0.3, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), c: PAL.orange, p: [0, 0.23, -0.02], r: [-0.18, 0, 0] },
-      { g: ball(0.09, 8, 6), c: PAL.orange, p: [0.27, 0.14, -0.02] },
-      { g: ball(0.09, 8, 6), c: PAL.orange, p: [-0.27, 0.14, -0.02] },
-      { g: ball(0.075, 10, 8), c: 0xff9e7a, p: [0, 0.16, 0.28] },
-      // Fliegerbrille + große Augen
-      { g: cyl(0.105, 0.105, 0.08, 14), c: PAL.dark, p: [0.11, 0.26, 0.23], r: [Math.PI / 2, 0, 0.15] },
-      { g: cyl(0.105, 0.105, 0.08, 14), c: PAL.dark, p: [-0.11, 0.26, 0.23], r: [Math.PI / 2, 0, -0.15] },
-      { g: ball(0.085, 10, 8), c: PAL.white, p: [0.11, 0.26, 0.255], s: [1, 1, 0.5], flat: true },
-      { g: ball(0.085, 10, 8), c: PAL.white, p: [-0.11, 0.26, 0.255], s: [1, 1, 0.5], flat: true },
-      { g: ball(0.036, 8, 6), c: PAL.dark, p: [0.1, 0.25, 0.295], s: [1, 1, 0.4], flat: true },
-      { g: ball(0.036, 8, 6), c: PAL.dark, p: [-0.1, 0.25, 0.295], s: [1, 1, 0.4], flat: true },
-      { g: box(0.17, 0.05, 0.03), c: PAL.white, p: [0, 0.055, 0.235], r: [0.4, 0, 0], flat: true },
-    ]));
+    h.add(cartoon(headPieces(L)));
     d.add(h);
+    this.chassis.add(d);
+    // Lenkseil-Querholz
+    this.bar.position.set(0, 0.4, 0.14);
+    if (this.simple) return;
     // Schal flattert hinterher
     for (let i = 0; i < 4; i++) {
       const s = cartoon([{ g: box(0.15 - i * 0.012, 0.045, 0.2), c: i % 2 ? PAL.cream : PAL.orange, p: [0, 0, -0.1] }]);
       if (i) { s.position.z = -0.19; this.scarf[i - 1].add(s); } else { s.position.set(0.08, 0.6, -0.2); d.add(s); }
       this.scarf.push(s);
     }
-    this.chassis.add(d);
-    // Lenkseil-Querholz
-    this.bar.position.set(0, 0.4, 0.14);
     this.bar.add(cartoon([
       { g: cyl(0.04, 0.04, 0.62, 8), c: PAL.woodLight, r: [0, 0, Math.PI / 2] },
       { g: cyl(0.018, 0.018, 0.62, 5), c: PAL.cream, p: [0.26, -0.16, 0.26], r: [1.05, 0, 0] },
@@ -158,15 +122,16 @@ export class KartModel {
       this.loose.push({ group, home: new THREE.Vector3(...pos), half, sx: new Spring(freq, 0.1), sz: new Spring(freq * 1.15, 0.1), body: null, age: 0 });
     };
     // Startnummer vorn
-    const num = new THREE.Mesh(new THREE.CircleGeometry(0.2, 20), new THREE.MeshBasicMaterial({ map: textTexture('7', { w: 128, h: 128, bg: '#fff1d6', fg: '#2b1d1a', size: 100 }) }));
+    const num = new THREE.Mesh(new THREE.CircleGeometry(0.2, 20), new THREE.MeshBasicMaterial({ map: textTexture(this.look.number, { w: 128, h: 128, bg: '#fff1d6', fg: '#2b1d1a', size: this.look.number.length > 1 ? 78 : 100 }) }));
     num.position.z = 0.045;
-    add([0, 0.1, 1.16], [0.2, 0.2, 0.04], [{ g: cyl(0.23, 0.23, 0.07, 20), c: PAL.orange, r: [Math.PI / 2, 0, 0] }], 5.5, num);
+    add([0, 0.1, this.look.frame === 'wanne' ? 1.3 : this.look.frame === 'sofa' ? 1.13 : 1.16], [0.2, 0.2, 0.04], [{ g: cyl(0.23, 0.23, 0.07, 20), c: this.look.main, r: [Math.PI / 2, 0, 0] }], 5.5, num);
     // Fahne an langer Stange
     add([-0.42, 0.2, -0.95], [0.05, 0.6, 0.2], [
       { g: cyl(0.022, 0.03, 1.5, 6), c: PAL.woodLight, p: [0, 0.75, 0] },
-      { g: box(0.03, 0.32, 0.5), c: PAL.orange, p: [0, 1.32, -0.26] },
+      { g: box(0.03, 0.32, 0.5), c: this.look.main, p: [0, 1.32, -0.26] },
       { g: ball(0.06, 8, 6), c: PAL.yellow, p: [0, 1.52, 0] },
     ], 1.7);
+    if (this.simple) return;
     // Kochtopf als Auspuff
     add([0.34, 0.1, -1.12], [0.16, 0.12, 0.16], [
       { g: cyl(0.17, 0.15, 0.24, 14), c: PAL.metal, r: [-1.2, 0, 0] },
@@ -266,6 +231,7 @@ export class KartModel {
     this.head.rotation.set(clamp(this.headX.x, -0.6, 0.6), clamp(-k.steer * 0.5, -0.6, 0.6), clamp(this.headZ.x, -0.5, 0.5) - this.lean * 0.5);
     this.bar.rotation.y = -k.steer * 0.55;
 
+    this.root.visible = !(k.ghost > 0 && Math.floor(k.ghost * 10) % 2);
     const push = k.pushing && !k.frozen;
     this.shoes.forEach((s, i) => {
       s.visible = push;
@@ -297,5 +263,100 @@ export class KartModel {
       }
     }
   }
+}
+type V3 = [number, number, number];
+
+function framePieces(L: Look): Piece[] {
+  const P: Piece[] = [];
+  const axle = (z: number): Piece => ({ g: cyl(0.045, 0.045, 1.3, 7), c: PAL.dark, p: [0, -0.26, z], r: [0, 0, Math.PI / 2], flat: true });
+  P.push(axle(-0.78), axle(0.78));
+  if (L.frame === 'wanne') {
+    // Badewanne mit Schaum, Wulstrand und Wasserhahn
+    P.push({ g: new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), c: L.main, p: [0, 0.32, 0], s: [0.56, 0.56, 1.16] });
+    P.push({ g: new THREE.TorusGeometry(1, 0.065, 8, 26), c: L.main, p: [0, 0.32, 0], r: [Math.PI / 2, 0, 0], s: [0.57, 1.17, 1] });
+    P.push({ g: new THREE.CylinderGeometry(1, 1, 0.02, 22), c: 0xbfe9fb, p: [0, 0.29, 0], s: [0.54, 1, 1.13], flat: true });
+    const foam: V3[] = [[0.3, 0.33, 0.5], [-0.28, 0.33, 0.62], [0.05, 0.35, 0.78], [-0.36, 0.33, 0.1], [0.36, 0.33, -0.05], [0.25, 0.33, -0.72], [-0.2, 0.34, -0.85]];
+    foam.forEach((p, i) => P.push({ g: ball(0.13 + (i % 3) * 0.035, 8, 6), c: PAL.white, p }));
+    P.push({ g: cyl(0.045, 0.045, 0.4, 8), c: PAL.metal, p: [0, 0.5, 1.08] }, { g: cyl(0.045, 0.045, 0.26, 8), c: PAL.metal, p: [0, 0.68, 0.97], r: [Math.PI / 2, 0, 0] });
+    for (const x of [-0.13, 0.13]) P.push({ g: ball(0.07, 8, 6), c: L.accent, p: [x, 0.46, 1.1] });
+    P.push({ g: new THREE.TorusGeometry(0.985, 0.03, 6, 26), c: L.accent, p: [0, 0.17, 0], r: [Math.PI / 2, 0, 0], s: [0.55, 1.13, 1], flat: true });
+    return P;
+  }
+  if (L.frame === 'sofa') {
+    P.push({ g: box(1.06, 0.26, 1.5), c: L.main, p: [0, -0.06, -0.1] });
+    P.push({ g: box(1.06, 0.72, 0.26), c: L.main, p: [0, 0.4, -0.86], r: [-0.14, 0, 0] });
+    for (const x of [-0.5, 0.5]) {
+      P.push({ g: box(0.2, 0.34, 1.25), c: L.main, p: [x, 0.16, -0.2] });
+      P.push({ g: cyl(0.14, 0.14, 1.3, 12), c: L.main, p: [x, 0.36, -0.2], r: [Math.PI / 2, 0, 0] });
+      P.push({ g: cyl(0.09, 0.09, 1.32, 10), c: L.accent, p: [x, 0.36, -0.2], r: [Math.PI / 2, 0, 0], flat: true });
+    }
+    P.push({ g: box(0.74, 0.16, 0.95), c: L.accent, p: [0, 0.14, -0.25] });
+    P.push({ g: box(0.34, 0.32, 0.12), c: L.accent, p: [0.26, 0.5, -0.66], r: [-0.3, 0, 0.35] });
+    for (const x of [-0.26, 0.26]) for (const y of [0.3, 0.56]) P.push({ g: ball(0.035, 6, 5), c: L.accent, p: [x, y, -0.985 + (y - 0.4) * -0.14], flat: true });
+    // Brett mit Achse davor
+    P.push({ g: box(0.5, 0.08, 1.1), c: PAL.wood, p: [0, -0.18, 0.7] });
+    P.push({ g: box(0.86, 0.3, 0.12), c: PAL.woodLight, p: [0, 0.02, 1.02] });
+    return P;
+  }
+  // Holzkiste
+  P.push({ g: box(0.98, 0.1, 2.1), c: PAL.woodDark, p: [0, -0.2, 0] });
+  const plank = (side: number, y: number, c: number, rz: number, len: number) =>
+    P.push({ g: box(0.08, 0.2, len), c, p: [side * 0.49, y, -0.08], r: [rz, 0, side * -0.06] });
+  plank(1, -0.05, PAL.wood, 0.02, 1.86); plank(1, 0.16, PAL.woodLight, -0.03, 1.8);
+  plank(-1, -0.05, PAL.woodLight, -0.02, 1.84); plank(-1, 0.16, PAL.wood, 0.035, 1.88);
+  P.push({ g: box(1.0, 0.42, 0.08), c: PAL.wood, p: [0, 0.06, -1.0], r: [-0.1, 0, 0.02] });
+  P.push({ g: box(0.92, 0.3, 0.5), c: L.main, p: [0, 0.02, 0.86], r: [0.16, 0, 0] });
+  P.push({ g: box(0.24, 0.31, 0.52), c: L.accent, p: [0, 0.03, 0.86], r: [0.16, 0, 0], flat: true });
+  P.push({ g: box(1.0, 0.36, 0.08), c: PAL.woodDark, p: [0, 0.09, 0.58], r: [0.1, 0, 0] });
+  P.push({ g: box(0.72, 0.5, 0.07), c: PAL.red, p: [0, 0.42, -0.72], r: [-0.18, 0, 0] });
+  P.push({ g: box(0.62, 0.1, 0.5), c: PAL.red, p: [0, 0.0, -0.45] });
+  for (const x of [-0.545, 0.545]) for (const z of [-0.85, 0.72]) P.push({ g: ball(0.035, 6, 5), c: PAL.metal, p: [x, 0.16, z], flat: true });
+  return P;
+}
+
+function headPieces(L: Look): Piece[] {
+  const k = L.head;
+  const P: Piece[] = [
+    { g: ball(0.27, 16, 12), c: PAL.skin, p: [0, 0.2, 0] },
+    { g: ball(k === 'professor' ? 0.095 : 0.075, 10, 8), c: 0xff9e7a, p: [0, 0.16, 0.28] },
+  ];
+  const eyes = (rim: number | null, sleepy = false) => {
+    for (const x of [0.11, -0.11]) {
+      if (rim !== null) P.push({ g: cyl(0.105, 0.105, 0.08, 14), c: rim, p: [x, 0.26, 0.23], r: [Math.PI / 2, 0, Math.sign(x) * 0.15] });
+      P.push({ g: ball(0.085, 10, 8), c: PAL.white, p: [x, 0.26, 0.255], s: [1, 1, 0.5], flat: rim !== null });
+      P.push({ g: ball(0.036, 8, 6), c: PAL.dark, p: [x * 0.9, 0.25, 0.295], s: [1, 1, 0.4], flat: true });
+      if (sleepy) P.push({ g: ball(0.092, 10, 8), c: 0xf2b083, p: [x, 0.3, 0.252], s: [1, 0.72, 0.56], flat: true });
+    }
+  };
+  const cap = (c: number): Piece => ({ g: new THREE.SphereGeometry(0.3, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), c, p: [0, 0.23, -0.02], r: [-0.18, 0, 0] });
+  const ears = (c: number) => { for (const x of [0.27, -0.27]) P.push({ g: ball(0.09, 8, 6), c, p: [x, 0.14, -0.02] }); };
+  const grin = () => P.push({ g: box(0.17, 0.05, 0.03), c: PAL.white, p: [0, 0.055, 0.235], r: [0.4, 0, 0], flat: true });
+  if (k === 'helm') { eyes(PAL.dark); P.push(cap(L.main)); ears(L.main); grin(); }
+  else if (k === 'dutt') {
+    eyes(PAL.yellow);
+    P.push(cap(0xd9dde3), { g: ball(0.16, 10, 8), c: 0xeef1f4, p: [0, 0.6, -0.1] }, { g: ball(0.1, 8, 6), c: 0xd9dde3, p: [0.26, 0.2, -0.05] }, { g: ball(0.1, 8, 6), c: 0xd9dde3, p: [-0.26, 0.2, -0.05] });
+    P.push({ g: box(0.12, 0.035, 0.03), c: PAL.red, p: [0, 0.06, 0.24], r: [0.4, 0, 0], flat: true });
+  } else if (k === 'hoerner') {
+    eyes(null);
+    P.push(cap(L.accent)); ears(L.accent); grin();
+    for (const x of [1, -1]) {
+      P.push({ g: new THREE.ConeGeometry(0.08, 0.3, 8), c: PAL.cream, p: [x * 0.31, 0.46, -0.02], r: [0, 0, -x * 0.6] });
+      P.push({ g: box(0.15, 0.045, 0.05), c: PAL.dark, p: [x * 0.11, 0.36, 0.26], r: [0, 0, x * 0.4], flat: true });
+    }
+  } else if (k === 'professor') {
+    eyes(PAL.teal);
+    for (const x of [1, -1]) for (const [dx, y, z, r] of [[0.27, 0.24, -0.06, 0.13], [0.33, 0.38, -0.08, 0.1], [0.3, 0.12, -0.08, 0.09]]) P.push({ g: ball(r, 8, 6), c: PAL.white, p: [x * dx, y, z] });
+    P.push({ g: capsule(0.045, 0.16), c: PAL.white, p: [0, 0.09, 0.27], r: [0, 0, Math.PI / 2] });
+  } else if (k === 'zoepfe') {
+    eyes(null);
+    P.push(cap(0x6b3fa8)); grin();
+    for (const x of [1, -1]) P.push({ g: ball(0.13, 8, 6), c: 0x6b3fa8, p: [x * 0.36, 0.34, -0.08] }, { g: ball(0.1, 8, 6), c: 0x6b3fa8, p: [x * 0.48, 0.24, -0.14] }, { g: ball(0.05, 6, 5), c: L.main, p: [x * 0.28, 0.35, -0.06] });
+  } else {
+    eyes(null, true);
+    P.push({ g: new THREE.TorusGeometry(0.27, 0.06, 8, 18), c: PAL.white, p: [0, 0.32, -0.02], r: [Math.PI / 2 - 0.15, 0, 0] });
+    P.push({ g: new THREE.ConeGeometry(0.27, 0.5, 14), c: L.main, p: [0, 0.56, -0.07], r: [-0.25, 0, 0] });
+    P.push({ g: new THREE.ConeGeometry(0.13, 0.34, 10), c: L.main, p: [0.1, 0.78, -0.2], r: [-1.3, 0, -0.6] }, { g: ball(0.09, 8, 6), c: PAL.white, p: [0.2, 0.8, -0.38] });
+  }
+  return P;
 }
 const _a = new THREE.Vector3(), _q = new THREE.Quaternion();

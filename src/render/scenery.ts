@@ -27,11 +27,11 @@ function terrainMaterial(track: Track) {
     sh.uniforms.noiseT = { value: tex };
     sh.uniforms.lineS = { value: new THREE.Vector2(track.def.startS + 1.6, track.def.finishS) };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; varying vec4 vRoad; varying vec3 vWp; varying float vNy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vWp = position; vNy = normal.y;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aRoad; attribute float aCut; varying float vCut; varying vec4 vRoad; varying vec3 vWp; varying float vNy;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad; vCut = aCut; vWp = position; vNy = normal.y;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec4 vRoad; varying vec3 vWp; varying float vNy; uniform sampler2D noiseT; uniform vec2 lineS;
+        varying vec4 vRoad; varying float vCut; varying vec3 vWp; varying float vNy; uniform sampler2D noiseT; uniform vec2 lineS;
         vec3 hex(float r, float g, float b) { return pow(vec3(r, g, b) / 255.0, vec3(2.2)); }
         float edge(float e, float v) { float w = fwidth(v) * 0.75; return smoothstep(e - w, e + w, v); }`)
       .replace('#include <color_fragment>', `
@@ -49,12 +49,18 @@ function terrainMaterial(track: Track) {
         road = mix(road, hex(218.,172.,108.), rut * 0.8);
         float peb = texture2D(noiseT, vWp.xz * 0.31).r;
         road = mix(road, hex(196.,148.,92.), edge(0.80, peb));
-        vec3 col = mix(road, grass, edge(hw, d));
+        // Abkürzung: schmaler, dunklerer Trampelpfad
+        float ce = vCut + wob * 1.3;
+        vec3 trail = mix(hex(214.,170.,110.), hex(198.,150.,94.), edge(0.5, n1 * 0.3 + n2 * 0.7));
+        trail = mix(trail, hex(150.,104.,64.), edge(0.76, peb));
+        vec3 off = mix(trail, grass, edge(0.0, ce));
+        off = mix(off, hex(92.,58.,38.), edge(-0.08, ce) * (1.0 - edge(0.08, ce)));
+        vec3 col = mix(road, off, edge(hw, d));
         // getuschter Rand
-        float line = edge(hw - 0.09, d) * (1.0 - edge(hw + 0.09, d));
+        float line = edge(hw - 0.09, d) * (1.0 - edge(hw + 0.09, d)) * step(0.0, ce);
         col = mix(col, hex(92.,58.,38.), line);
         // Curbs in engen Kurven
-        float inKerb = edge(hw - 0.75, au) * (1.0 - edge(hw + 0.12, au)) * step(0.022, abs(vRoad.w));
+        float inKerb = edge(hw - 0.75, au) * (1.0 - edge(hw + 0.12, au)) * step(0.022, abs(vRoad.w)) * step(0.2, vCut);
         float k = fract(s / 3.0);
         vec3 kerb = mix(hex(255.,250.,240.), hex(255.,122.,26.), step(0.5, k));
         float kl = edge(hw - 0.75, au) * (1.0 - edge(hw - 0.63, au)) + edge(hw, au) * (1.0 - edge(hw + 0.12, au));
@@ -83,12 +89,13 @@ export function buildTerrain(track: Track) {
     const j1 = Math.min(nz - 1, j0 + STEP), i1 = Math.min(nx - 1, i0 + STEP);
     const w = i1 - i0 + 1, d = j1 - j0 + 1;
     // Kacheln weit weg von der Strecke weglassen
-    const pos = new Float32Array(w * d * 3), nor = new Float32Array(w * d * 3), road = new Float32Array(w * d * 4);
+    const pos = new Float32Array(w * d * 3), nor = new Float32Array(w * d * 3), road = new Float32Array(w * d * 4), cut = new Float32Array(w * d);
     let k = 0;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++, k++) {
       const id = j * nx + i;
       pos[k * 3] = track.x0 + i * CELL; pos[k * 3 + 1] = h[id]; pos[k * 3 + 2] = track.z0 + j * CELL;
       v.set(H(i - 1, j) - H(i + 1, j), 2 * CELL, H(i, j - 1) - H(i, j + 1)).normalize().toArray(nor, k * 3);
+      cut[k] = track.cutEdge[id];
       road[k * 4] = track.latU[id]; road[k * 4 + 1] = track.alongS[id]; road[k * 4 + 2] = track.halfW[id];
       road[k * 4 + 3] = Math.abs(track.latU[id]) < 40 ? track.at(track.alongS[id]).curv : 0;
     }
@@ -101,6 +108,7 @@ export function buildTerrain(track: Track) {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     geo.setAttribute('aRoad', new THREE.BufferAttribute(road, 4));
+    geo.setAttribute('aCut', new THREE.BufferAttribute(cut, 1));
     geo.setIndex(idx);
     geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, mat);
@@ -161,6 +169,7 @@ function tufts(track: Track) {
     const { group, mesh } = cartoonInstances(pieces, n, { shadow: false, outline: false });
     for (let i = 0; i < n; i++) {
       const s = s0 + r() * 100, hw = track.at(s).hw, p = track.pos(s, (r() < 0.5 ? -1 : 1) * (hw + 0.6 + r() * r() * 14));
+      if (track.cutEdge[track.cell(p.x, p.z)] < 1) p.y -= 5; // nicht auf dem Pfad
       o.position.set(p.x, p.y, p.z); o.rotation.y = r() * 6; o.scale.setScalar(0.8 + r() * 0.9); o.updateMatrix();
       mesh.setMatrixAt(i, o.matrix);
     }
@@ -188,6 +197,42 @@ function arch(track: Track, s: number, text: string, bg: string) {
   face.position.set(0, 5.35, -0.1); face.rotation.y = Math.PI;
   g.add(face);
   g.position.set(p.x, p.y, p.z); g.rotation.y = p.heading;
+  return g;
+}
+
+/** Rote Bilderbuch-Scheune. */
+function barn(track: Track, s: number, u: number, yaw: number) {
+  const p = track.pos(s, u);
+  const P: Piece[] = [
+    { g: box(8.4, 12, 10.8), c: 0xd8472f, p: [0, -1, 0] },
+    { g: box(8.8, 0.5, 11.2), c: PAL.cream, p: [0, 4.9, 0] },
+  ];
+  for (const d of [-1, 1]) P.push({ g: box(5.6, 0.35, 12), c: 0x7a4a3a, p: [d * 2.3, 6.5, 0], r: [0, 0, -d * 0.68] });
+  for (const z of [-5.45, 5.45]) {
+    P.push({ g: new THREE.CylinderGeometry(4.75, 4.75, 0.1, 3), c: 0xd8472f, p: [0, 5.7, z * 0.99], r: [Math.PI / 2, 0, 0], s: [1, 1, 0.72] });
+    P.push({ g: box(3.4, 3.8, 0.12), c: PAL.cream, p: [0, 1.4, z], flat: true }, { g: box(3, 3.4, 0.16), c: 0xb33a26, p: [0, 1.4, z], flat: true });
+    for (const r of [0.85, -0.85]) P.push({ g: box(0.25, 4.4, 0.2), c: PAL.cream, p: [0, 1.4, z], r: [0, 0, r], flat: true });
+  }
+  for (const x of [-4.25, 4.25]) for (const z of [-3, 0, 3]) P.push({ g: box(0.14, 1.2, 1.2), c: PAL.cream, p: [x, 2.8, z], flat: true }, { g: box(0.18, 0.85, 0.85), c: 0x6fc0ee, p: [x, 2.8, z], flat: true });
+  const g = new THREE.Group();
+  g.add(cartoon(P));
+  g.position.set(p.x, p.y, p.z); g.rotation.y = p.heading + yaw;
+  return g;
+}
+
+/** Selbstgemaltes Schild am Abzweig einer Abkürzung. */
+function cutSign(track: Track, c: Track['cuts'][number]) {
+  const side = Math.sign(c.def.u0 || 1), q = track.at(c.def.from);
+  const p = track.pos(c.def.from + 12, side * (q.hw - 0.2) + side * 0.6);
+  const g = new THREE.Group();
+  g.add(cartoon([
+    { g: cyl(0.07, 0.08, 2.4, 6), c: PAL.woodDark, p: [0, 0.9, 0] },
+    { g: box(2.3, 0.72, 0.1), c: PAL.woodLight, p: [0, 2, 0], r: [0, 0, 0.06] },
+  ]));
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 0.6), new THREE.MeshBasicMaterial({ map: textTexture(side > 0 ? '← Abkürzung?' : 'Abkürzung? →', { w: 512, h: 144, size: 76, bg: '#f0b96f', fg: '#2b1d1a' }) }));
+  face.position.set(0, 2, -0.06); face.rotation.set(0, Math.PI, -0.06);
+  g.add(face);
+  g.position.set(p.x, p.y, p.z); g.rotation.y = q.heading; g.scale.setScalar(1.45);
   return g;
 }
 
@@ -310,7 +355,9 @@ export function buildScenery(track: Track) {
   g.add(tufts(track));
   g.add(arch(track, track.def.startS + 1.6, 'START', '#2f8fe0'));
   g.add(arch(track, track.def.finishS, 'ZIEL', '#ff7a1a'));
-  for (const s of [48, 236, 410, 880]) g.add(bunting(track, s));
+  for (const s of [48, 236, 410, 880]) if (!track.cuts.some((c) => Math.abs(c.def.from - s) < 25)) g.add(bunting(track, s));
+  for (const b of track.def.barns ?? []) g.add(barn(track, b.s, b.u, b.yaw));
+  for (const c of track.cuts) g.add(cutSign(track, c));
   return g;
 }
 
