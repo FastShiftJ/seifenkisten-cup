@@ -6,6 +6,8 @@ const wall = (ss: number[], u: number): PropDef[] => ss.map((s) => ({ kind: 'bal
 export const henTrack: TrackDef = {
   id: 'hen',
   name: 'Hühnerhof-Hang',
+  blurb: 'Sechs Kisten, ein Berg, sehr viele Hühner.',
+  theme: 'farm',
   seed: 23,
   startHeight: 250,
   startS: 26,

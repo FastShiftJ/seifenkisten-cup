@@ -6,6 +6,7 @@ import type { TrackDef } from './track';
 export const testTrack: TrackDef = {
   id: 'test',
   name: 'Teststrecke',
+  blurb: 'Zum Üben: Slalom, Driftkurven, zwei Schanzen.',
   seed: 7,
   startHeight: 170,
   startS: 14,

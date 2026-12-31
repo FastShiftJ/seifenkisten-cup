@@ -35,6 +35,10 @@ export interface CutDef {
 }
 export interface FlockDef { s: number; u: number; n: number; spread: number }
 export interface BarnDef { s: number; u: number; yaw: number }
+export type PatchKind = 'ice' | 'sand';
+/** Glatteis oder Treibsand: Ellipse auf der Straße */
+export interface PatchDef { kind: PatchKind; s: number; u: number; len: number; w: number }
+export type ThemeId = 'farm' | 'canyon' | 'snow';
 
 export interface TrackDef {
   id: string;
@@ -49,6 +53,13 @@ export interface TrackDef {
   /** Hühnerscharen */
   flocks?: FlockDef[];
   barns?: BarnDef[];
+  patches?: PatchDef[];
+  theme?: ThemeId;
+  /** Bodenhaftung der ganzen Strecke (Schnee < 1) */
+  grip?: number;
+  /** Tempofaktor der Gegner */
+  level?: number;
+  blurb?: string;
 }
 
 export interface Sample {
@@ -142,7 +153,7 @@ export class Track {
       const dense = noise2(x * 0.03 + 9, z * 0.03);
       const pick = r(), size = 0.8 + r() * 0.7, yaw = r() * 6.28;
       if (this.cutEdge[id] < 4 || (this.def.barns ?? []).some((b) => { const q = this.at(b.s); return Math.hypot(q.x + Math.cos(q.heading) * b.u - x, q.z - Math.sin(q.heading) * b.u - z) < 11; })) continue;
-      if (gap < 9 || (gap > 60 && r() < 0.5) || pick > 0.33 + dense * 0.35) continue;
+      if (gap < 9 || (gap > 60 && r() < 0.5) || pick > (this.def.theme === 'canyon' ? 0.2 : 0.33) + dense * (this.def.theme === 'canyon' ? 0.2 : 0.35)) continue;
       const d = { x, y: this.heightAt(x, z) - 0.15, z, size, yaw };
       if (pick < 0.035) this.rocks.push(d);
       else if (dense + r() * 0.5 > 0.2) this.pines.push(d);
@@ -335,6 +346,18 @@ export class Track {
     const p = this.along(branch, s);
     const x = p.x + Math.cos(p.heading) * u, z = p.z - Math.sin(p.heading) * u;
     return { x, y: this.heightAt(x, z), z, heading: p.heading };
+  }
+
+  get gripScale() { return this.def.grip ?? 1; }
+
+  /** Glatteis/Treibsand unter dieser Stelle? */
+  patchAt(w: Where): PatchKind | null {
+    if (w.branch >= 0 || !this.def.patches) return null;
+    for (const p of this.def.patches) {
+      const a = (w.s - p.s) / (p.len / 2), b = (w.u - p.u) / (p.w / 2);
+      if (a * a + b * b < 1) return p.kind;
+    }
+    return null;
   }
 
   /** Punkt d Meter entlang eines Wegs. Hinter dem Ende einer Abkürzung geht es auf der Strecke weiter. */

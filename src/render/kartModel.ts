@@ -27,6 +27,10 @@ export class KartModel {
   private shoes: THREE.Group[] = [];
   private wheels: { steer: THREE.Group; spin: THREE.Object3D }[] = [];
   private bar = new THREE.Group();
+  private sail = new THREE.Group();
+  private cloth = new THREE.Group();
+  private can: THREE.Object3D | null = null;
+  private hoist = 0;
   private loose: Loose[] = [];
 
   private roll = new Spring(2.6, 0.2);
@@ -42,6 +46,7 @@ export class KartModel {
     this.chassis.add(cartoon(framePieces(look)));
     this.buildDriver();
     this.buildWheels();
+    this.buildExtra();
     this.buildLoose();
     this.root.add(this.chassis);
     scene.add(this.root);
@@ -72,11 +77,7 @@ export class KartModel {
       if (i) { s.position.z = -0.19; this.scarf[i - 1].add(s); } else { s.position.set(0.08, 0.6, -0.2); d.add(s); }
       this.scarf.push(s);
     }
-    this.bar.add(cartoon([
-      { g: cyl(0.04, 0.04, 0.62, 8), c: PAL.woodLight, r: [0, 0, Math.PI / 2] },
-      { g: cyl(0.018, 0.018, 0.62, 5), c: PAL.cream, p: [0.26, -0.16, 0.26], r: [1.05, 0, 0] },
-      { g: cyl(0.018, 0.018, 0.62, 5), c: PAL.cream, p: [-0.26, -0.16, 0.26], r: [1.05, 0, 0] },
-    ]));
+    this.bar.add(cartoon(steerPieces(L.steer)));
     this.chassis.add(this.bar);
     // Füße zum Anschieben
     for (const x of [0.6, -0.6]) {
@@ -94,22 +95,45 @@ export class KartModel {
   private buildWheels() {
     this.kart.wheels.forEach((w, i) => {
       const steer = new THREE.Group();
-      const side = Math.sign(w.mount.x), o = side * 0.075, z = Math.PI / 2;
-      const P: Piece[] = [
-        { g: cyl(WHEEL_R, WHEEL_R, 0.13, 18), c: PAL.dark, r: [0, 0, z] },
-        { g: cyl(WHEEL_R * 0.76, WHEEL_R * 0.76, 0.145, 16), c: i % 3 === 0 ? PAL.cream : PAL.yellow, r: [0, 0, z], flat: true },
-        { g: cyl(0.09, 0.09, 0.22, 10), c: PAL.orange, r: [0, 0, z], flat: true },
-      ];
-      for (let k = 0; k < 3; k++) P.push({ g: box(0.02, WHEEL_R * 1.44, 0.07), c: PAL.woodDark, p: [o, 0, 0], r: [(k * Math.PI) / 3, 0, 0], flat: true });
-      const m = cartoon(P);
+      const m = cartoon(wheelPieces(this.look.wheels, i, Math.sign(w.mount.x)));
       // leicht krumm montiert
       const spin = new THREE.Group();
-      m.rotation.z = [0.05, -0.08, 0.03, 0.09][i];
+      m.rotation.z = [0.05, -0.08, 0.03, 0.09][i] * (this.look.wheels === 'race' ? 0.4 : 1);
       spin.add(m); steer.add(spin);
       steer.position.copy(w.mount);
       this.root.add(steer);
       this.wheels.push({ steer, spin });
     });
+  }
+
+  private buildExtra() {
+    const k = this.look.extra;
+    if (k === 'sail') {
+      const g = this.sail;
+      g.position.set(0, 0.2, -0.98);
+      g.add(cartoon([{ g: cyl(0.035, 0.045, 2.1, 7), c: PAL.woodDark, p: [0, 1.0, 0] }]));
+      const cloth: Piece[] = [];
+      // gewölbtes Streifensegel
+      for (let i = 0; i < 6; i++) {
+        const x = (i - 2.5) * 0.27, bow = 0.34 * (1 - ((i - 2.5) / 3) ** 2);
+        cloth.push({ g: box(0.28, 1.15, 0.03), c: i % 2 ? PAL.cream : PAL.orange, p: [x, 0, bow], r: [0, -(i - 2.5) * 0.2, 0] });
+      }
+      cloth.push({ g: cyl(0.03, 0.03, 1.8, 6), c: PAL.woodLight, p: [0, 0.62, 0], r: [0, 0, Math.PI / 2] });
+      this.cloth.add(cartoon(cloth));
+      this.cloth.position.y = 1.35;
+      g.add(this.cloth);
+      this.chassis.add(g);
+    } else if (k === 'foam') {
+      const sofa = this.look.frame === 'sofa';
+      const g = cartoon([
+        { g: cyl(0.14, 0.14, 0.52, 14), c: PAL.red, r: [Math.PI / 2, 0, 0] }, { g: ball(0.14, 12, 8), c: PAL.red, p: [0, 0, 0.26] },
+        { g: cyl(0.06, 0.06, 0.12, 8), c: PAL.dark, p: [0, 0, -0.31], r: [Math.PI / 2, 0, 0] }, { g: new THREE.ConeGeometry(0.11, 0.22, 10), c: PAL.dark, p: [0, 0, -0.44], r: [Math.PI / 2, 0, 0] },
+        { g: box(0.2, 0.02, 0.16), c: PAL.white, p: [0, 0.14, 0.05], flat: true },
+      ]);
+      g.position.set(sofa ? 0.36 : 0.2, sofa ? 0.92 : 0.62, sofa ? -0.85 : -0.92);
+      this.chassis.add(g);
+      this.can = g;
+    }
   }
 
   private buildLoose() {
@@ -154,6 +178,11 @@ export class KartModel {
       { g: box(0.06, 0.22, 1.2), c: PAL.teal, r: [0.05, 0, 0] },
       { g: ball(0.035, 6, 5), c: PAL.metal, p: [-0.04, 0, 0.5], flat: true },
     ], 6);
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+    disposeTree(this.root);
   }
 
   get partsLeft() { return this.loose.filter((l) => !l.body && l.group.visible).length; }
@@ -227,11 +256,18 @@ export class KartModel {
     c.position.y = buzz(53, 2) * 0.012 * w;
 
     this.lean = lerp(this.lean, k.steer * 0.32 + (k.drifting ? -k.drifting * 0.28 : 0), damp(8, dt));
-    this.driver.rotation.set(k.boostTime > 0 ? -0.2 : 0.04, 0, this.lean);
+    this.driver.rotation.set(k.boostTime > 0 || k.foamTime > 0 ? -0.2 : 0.04, 0, this.lean);
     this.head.rotation.set(clamp(this.headX.x, -0.6, 0.6), clamp(-k.steer * 0.5, -0.6, 0.6), clamp(this.headZ.x, -0.5, 0.5) - this.lean * 0.5);
     this.bar.rotation.y = -k.steer * 0.55;
 
     this.root.visible = !(k.ghost > 0 && Math.floor(k.ghost * 10) % 2);
+    this.hoist = lerp(this.hoist, k.sailing ? 1 : 0, damp(9, dt));
+    if (this.look.extra === 'sail') {
+      // eingerollt nur ein schmales Tuch oben am Mast
+      this.cloth.scale.set(0.35 + this.hoist * 0.65, 0.14 + this.hoist * 0.86, 0.25 + this.hoist * (0.85 + Math.sin(t * 13) * 0.1));
+      this.cloth.position.y = 1.9 - this.hoist * 0.55;
+    }
+    if (this.can) { const z = k.foamTime > 0 ? 1 + Math.sin(t * 70) * 0.06 : 1; this.can.scale.set(z, z, 1); }
     const push = k.pushing && !k.frozen;
     this.shoes.forEach((s, i) => {
       s.visible = push;
@@ -265,6 +301,47 @@ export class KartModel {
   }
 }
 type V3 = [number, number, number];
+
+function wheelPieces(kind: Look['wheels'], i: number, side: number): Piece[] {
+  const z = Math.PI / 2, R = WHEEL_R, o = side * 0.075;
+  const disc = (r: number, w: number, c: number, flat = true): Piece => ({ g: cyl(r, r, w, 18), c, r: [0, 0, z], flat });
+  const P: Piece[] = [];
+  if (kind === 'wood') {
+    P.push(disc(R, 0.16, PAL.metal, false), disc(R * 0.9, 0.175, PAL.wood), disc(0.1, 0.24, PAL.woodDark));
+    for (let k = 0; k < 2; k++) P.push({ g: box(0.012, R * 1.7, 0.035), c: PAL.woodDark, p: [side * 0.089, 0, (k - 0.5) * 0.2], flat: true });
+    for (let k = 0; k < 4; k++) P.push({ g: ball(0.028, 6, 4), c: PAL.dark, p: [side * 0.09, Math.sin(k * z + 0.8) * 0.21, Math.cos(k * z + 0.8) * 0.21], flat: true });
+  } else if (kind === 'fat') {
+    P.push(disc(R, 0.27, 0x33292b, false), disc(R * 0.56, 0.285, PAL.red), disc(0.08, 0.33, PAL.metal));
+    for (let k = 0; k < 9; k++) { const a = (k / 9) * Math.PI * 2; P.push({ g: box(0.285, 0.07, 0.1), c: 0x4a3d3f, p: [0, Math.sin(a) * R * 0.97, Math.cos(a) * R * 0.97], r: [-a + z, 0, 0], flat: true }); }
+    for (let k = 0; k < 3; k++) P.push({ g: ball(0.03, 6, 4), c: PAL.cream, p: [side * 0.145, Math.sin(k * 2.09) * 0.13, Math.cos(k * 2.09) * 0.13], flat: true });
+  } else if (kind === 'race') {
+    P.push({ g: new THREE.TorusGeometry(R - 0.03, 0.035, 8, 26), c: PAL.dark, r: [0, z, 0] });
+    P.push({ g: new THREE.TorusGeometry(R - 0.075, 0.02, 6, 26), c: PAL.teal, r: [0, z, 0], flat: true });
+    P.push({ g: cyl(0.05, 0.05, 0.2, 8), c: PAL.orange, r: [0, 0, z] });
+    for (let k = 0; k < 6; k++) P.push({ g: box(0.012, (R - 0.05) * 2, 0.012), c: PAL.metal, r: [(k * Math.PI) / 6, 0, 0], flat: true });
+  } else {
+    P.push(disc(R, 0.13, PAL.dark, false), disc(R * 0.76, 0.145, i % 3 === 0 ? PAL.cream : PAL.yellow), { g: cyl(0.09, 0.09, 0.22, 10), c: PAL.orange, r: [0, 0, z], flat: true });
+    for (let k = 0; k < 3; k++) P.push({ g: box(0.02, R * 1.44, 0.07), c: PAL.woodDark, p: [o, 0, 0], r: [(k * Math.PI) / 3, 0, 0], flat: true });
+  }
+  return P;
+}
+
+function steerPieces(kind: Look['steer']): Piece[] {
+  if (kind === 'bike') return [
+    { g: cyl(0.03, 0.03, 0.6, 8), c: PAL.metal, r: [0, 0, Math.PI / 2] }, { g: cyl(0.035, 0.035, 0.5, 8), c: PAL.teal, p: [0, -0.2, 0.14], r: [0.6, 0, 0] },
+    { g: cyl(0.05, 0.05, 0.15, 8), c: PAL.dark, p: [0.3, 0, -0.02], r: [0, 0, Math.PI / 2] }, { g: cyl(0.05, 0.05, 0.15, 8), c: PAL.dark, p: [-0.3, 0, -0.02], r: [0, 0, Math.PI / 2] },
+    { g: ball(0.065, 8, 6), c: PAL.yellow, p: [0.14, 0.07, 0] },
+  ];
+  if (kind === 'kart') return [
+    { g: new THREE.TorusGeometry(0.21, 0.04, 8, 20), c: PAL.dark, r: [-0.5, 0, 0] }, { g: box(0.38, 0.05, 0.04), c: PAL.orange, r: [-0.5, 0, 0], flat: true },
+    { g: ball(0.06, 8, 6), c: PAL.orange }, { g: cyl(0.035, 0.035, 0.5, 8), c: PAL.metal, p: [0, -0.14, 0.2], r: [1.0, 0, 0] },
+  ];
+  return [
+    { g: cyl(0.04, 0.04, 0.62, 8), c: PAL.woodLight, r: [0, 0, Math.PI / 2] },
+    { g: cyl(0.018, 0.018, 0.62, 5), c: PAL.cream, p: [0.26, -0.16, 0.26], r: [1.05, 0, 0] },
+    { g: cyl(0.018, 0.018, 0.62, 5), c: PAL.cream, p: [-0.26, -0.16, 0.26], r: [1.05, 0, 0] },
+  ];
+}
 
 function framePieces(L: Look): Piece[] {
   const P: Piece[] = [];
@@ -360,3 +437,42 @@ function headPieces(L: Look): Piece[] {
   return P;
 }
 const _a = new THREE.Vector3(), _q = new THREE.Quaternion();
+
+export function disposeTree(o: THREE.Object3D) {
+  o.traverse((c) => {
+    const m = c as THREE.Mesh;
+    m.geometry?.dispose?.();
+    const mt = m.material as (THREE.Material & { map?: THREE.Texture | null }) | undefined;
+    if (mt && !Array.isArray(mt) && mt.map) { mt.map.dispose(); mt.dispose(); }
+  });
+}
+
+/** Durchscheinende Kiste für den Geist im Zeitfahren. */
+export function ghostModel(look: Look) {
+  const mat = new THREE.MeshBasicMaterial({ color: 0xcff1ff, transparent: true, opacity: 0.42, depthWrite: false });
+  const g = new THREE.Group();
+  const add = (p: Piece[], x: number, y: number, z: number) => {
+    const m = cartoon(p, false);
+    (m as THREE.Mesh).material = mat;
+    m.traverse((o) => { if (o !== m) (o as THREE.Mesh).material = lineMat; });
+    m.position.set(x, y, z); g.add(m);
+  };
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x2f8fe0, transparent: true, opacity: 0.25, side: THREE.BackSide, depthWrite: false });
+  add(framePieces(look), 0, 0, 0);
+  add([{ g: capsule(0.23, 0.26), c: 0xffffff, p: [0, 0.3, 0] }], 0, 0.1, -0.42);
+  add(headPieces(look), 0, 0.78, -0.4);
+  for (const [i, x, z] of [[0, 0.62, 0.78], [1, -0.62, 0.78], [2, 0.62, -0.78], [3, -0.62, -0.78]]) add(wheelPieces(look.wheels, i, Math.sign(x)), x, -0.24, z);
+  return g;
+}
+
+/** Unbewegte Kiste für die Werkstatt: nur die Felder, die das Modell liest. */
+export function showcaseKart(): Kart {
+  const v = () => new THREE.Vector3(), q = () => new THREE.Quaternion();
+  const w = (x: number, z: number) => ({ mount: new THREE.Vector3(x, 0.02, z), front: z > 0, grounded: true, compress: 0.1, drop: 0.26, spin: 0 });
+  return {
+    pos: v(), prevPos: v(), quat: q(), prevQuat: q(), vel: v(), accel: v(), fwd: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0),
+    wheels: [w(0.62, 0.78), w(-0.62, 0.78), w(0.62, -0.78), w(-0.62, -0.78)],
+    steer: 0, speed: 0, grounded: true, drifting: 0, boostTime: 0, foamTime: 0, sailing: false, pushing: false, frozen: true, ghost: 0,
+    where: { onRoad: true }, tune: { wobble: 1 },
+  } as unknown as Kart;
+}

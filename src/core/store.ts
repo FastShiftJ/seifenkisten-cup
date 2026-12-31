@@ -6,3 +6,5 @@ export function load<T>(key: string, fallback: T): T {
 export function save(key: string, v: unknown) {
   try { localStorage.setItem(PREFIX + key, JSON.stringify(v)); } catch { /* dann eben ohne */ }
 }
+/** Darf hier dauerhaft gespeichert werden? */
+export const canSave = (() => { try { const k = `${PREFIX}test`; localStorage.setItem(k, '1'); localStorage.removeItem(k); return true; } catch { return false; } })();

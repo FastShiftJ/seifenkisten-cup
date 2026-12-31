@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import type { Sound } from './audio/sound';
 import { clamp } from './core/math';
+import { lookOf, rivalPace, statsOf, type Build } from './game/parts';
+import { Ghost } from './game/ghost';
 import type { KartInput } from './physics/kart';
 import type { Tuning } from './physics/tuning';
 import { DT } from './physics/world';
@@ -7,10 +10,11 @@ import { Race, type Racer } from './race/race';
 import { ChickenView, CrowdView } from './render/animals';
 import { ChaseCamera } from './render/chaseCamera';
 import { Effects } from './render/effects';
-import { KartModel } from './render/kartModel';
+import { KartModel, disposeTree, ghostModel } from './render/kartModel';
 import { Label } from './render/labels';
 import { PropView, buildScenery, buildSky, cullFar } from './render/scenery';
 import { FOG } from './render/toon';
+import { themeOf } from './render/themes';
 import { Track, type TrackDef } from './track/track';
 
 const SUN = new THREE.Vector3(-0.5, 1, -0.42).normalize();
@@ -28,7 +32,7 @@ export class Session {
   hens = 0;
 
   private sun = new THREE.DirectionalLight(0xfff3da, 2.75);
-  private sky = buildSky();
+  private sky: THREE.Group;
   private scenery: THREE.Group;
   private props: PropView;
   private hensView: ChickenView;
@@ -42,17 +46,23 @@ export class Session {
   private lastCull = -9;
   private lastTalk = -9;
   private orbit = 0;
+  private ghost: Ghost | null = null;
+  private ghostView: THREE.Group | null = null;
+  private ghostPose = [0, 0, 0, 0, 0, 0, 1];
 
-  constructor(def: TrackDef, tune: Tuning, readonly opponents: boolean) {
+  constructor(def: TrackDef, tune: Tuning, readonly opponents: boolean, build: Build, private sound: Sound, lite: boolean) {
     this.track = new Track(def);
     this.race = new Race(this.track, tune, opponents);
-    const { scene, sun } = this;
+    const { scene, sun } = this, T = themeOf(def.theme);
+    FOG.set(T.fog);
+    sun.color.set(T.sun);
+    this.sky = buildSky(T);
     scene.fog = new THREE.Fog(FOG, 130, 520);
     sun.castShadow = true;
     sun.shadow.mapSize.set(SHADOW, SHADOW);
     Object.assign(sun.shadow.camera, { left: -SHADOW_R, right: SHADOW_R, top: SHADOW_R, bottom: -SHADOW_R, near: 1, far: 160 });
     sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.04;
-    scene.add(sun, sun.target, new THREE.HemisphereLight(0xd9f1ff, 0xd9e8b0, 1.35));
+    scene.add(sun, sun.target, new THREE.HemisphereLight(T.hemiSky, T.hemiGround, 1.35));
     this.scenery = buildScenery(this.track);
     this.props = new PropView(this.race.pw);
     this.hensView = new ChickenView(this.race.chickens);
@@ -60,16 +70,52 @@ export class Session {
     this.chase = new ChaseCamera(this.track);
     scene.add(this.sky, this.scenery, this.props.group, this.hensView.group, this.crowd.group, this.chase.cam);
     this.models = this.race.racers.map((r) => new KartModel(scene, r.kart, this.race.pw.world, r.look, r !== this.race.player));
+    this.setBuild(build);
+    this.setLite(lite);
     this.labels = this.race.racers.map((r) => (r.persona ? new Label(scene, r) : null));
-    this.fx = new Effects(scene, this.chase.cam);
+    this.fx = new Effects(scene, this.chase.cam, T.dust, T.grassDust);
     this.race.chickens.onHit = (c, k) => {
       _v.set(c.x, c.y + 0.5, c.z);
       this.fx.burst(_v, 9, 3.5, 0.13, c.brown ? 0xe0a566 : 0xffffff, -0.6);
+      const hd = k.pos.distanceTo(this.player.kart.pos);
+      if (hd < 40) this.sound.cluck(1 - hd / 40);
       if (k === this.player.kart) { this.hens++; this.word(pick(['GAAACK!', 'BOOOK!', 'GACK!']), '#ffffff', 2.4); }
     };
     for (let i = 0; i < 60; i++) this.race.step(IDLE);
     this.clearEvents();
     this.chase.snap(this.player.kart);
+  }
+
+  /** Kiste des Spielers umbauen: Fahrwerte, Extra und Modell. */
+  setBuild(b: Build) {
+    const s = statsOf(b), p = this.player;
+    p.kart.setMass(s.kg); p.kart.offroad = s.offroad; p.kart.extra = s.extra;
+    p.kart.refillExtra();
+    this.race.rivalPace = rivalPace(s);
+    p.look = lookOf(b);
+    this.models[0].dispose();
+    this.models[0] = new KartModel(this.scene, p.kart, this.race.pw.world, p.look);
+  }
+  /** Weniger Details für schwächere Geräte */
+  setLite(on: boolean) {
+    const n = on ? 768 : SHADOW;
+    if (this.sun.shadow.mapSize.x !== n) { this.sun.shadow.mapSize.set(n, n); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
+    this.crowd.group.visible = !on;
+    const t = this.scenery.getObjectByName('tufts');
+    if (t) t.visible = !on;
+  }
+  setGhost(g: Ghost | null) {
+    if (this.ghostView) { this.ghostView.removeFromParent(); disposeTree(this.ghostView); this.ghostView = null; }
+    this.ghost = g;
+    if (g) { this.ghostView = ghostModel(g.look); this.scene.add(this.ghostView); }
+  }
+  private updateGhost(a: number) {
+    const v = this.ghostView, g = this.ghost;
+    if (!v || !g) return;
+    const alive = g.at(this.race.time + (this.race.running ? (a - 1) * DT : 0), this.ghostPose), q = this.ghostPose;
+    v.position.set(q[0], q[1], q[2]); v.quaternion.set(q[3], q[4], q[5], q[6]);
+    // direkt in der eigenen Kiste würde er nur stören
+    v.visible = alive && this.race.running && v.position.distanceTo(this.models[0].root.position) > 1.6;
   }
 
   get player() { return this.race.player; }
@@ -115,6 +161,7 @@ export class Session {
       if (near) for (const e of k.events) {
         if (e.type === 'crash') {
           m.jolt(e.force);
+          if (mine || e.force > 2.5) this.sound.crash(e.force, mine ? 1 : 0.5 * clamp(1 - k.pos.distanceTo(me.kart.pos) / 35, 0, 1));
           fx.burst(k.pos, Math.round(clamp(e.force * (mine ? 2 : 1), 3, 16)), 6, 0.2);
           if (mine) chase.bump(clamp(e.force / 11, 0.12, 0.9));
           if (e.force < 3.4) continue;
@@ -132,16 +179,22 @@ export class Session {
           }
         } else if (e.type === 'land') {
           m.jolt(e.force * 0.62);
-          if (mine) chase.bump(clamp((e.force - 4) / 20, 0, 0.55));
+          if (mine) { chase.bump(clamp((e.force - 4) / 20, 0, 0.55)); if (e.air > 0.18) this.sound.land(e.force); }
           if (e.air > 0.45) {
-            for (const w of k.wheels) fx.burst(_v.copy(w.mount).setY(w.mount.y - w.drop - 0.2).applyMatrix4(m.root.matrixWorld), mine ? 4 : 2, 4.5, 0.26, 0xf7e2b8);
+            for (const w of k.wheels) fx.burst(_v.copy(w.mount).setY(w.mount.y - w.drop - 0.2).applyMatrix4(m.root.matrixWorld), mine ? 4 : 2, 4.5, 0.26, themeOf(this.track.def.theme).dust);
             if (mine) this.word(pick(['BOING!', 'PLUMPS!', 'HOPPLA!']), '#ffd23c', 2.4);
           }
           if (mine && e.force > 15) m.dropPart(k.fwd);
         } else if (e.type === 'boost') {
           fx.burst(k.pos, mine ? 10 : 5, 4, 0.28, e.level === 2 ? 0xff8a1f : 0xffd23c);
           if (mine) this.word(e.level === 2 ? 'WUSCH!' : 'ZACK!', e.level === 2 ? '#2f8fe0' : '#25b8a5', 2.3);
+          if (mine) this.sound.boost(e.level);
           m.jolt(3);
+        } else if (e.type === 'foam') {
+          if (mine) { this.sound.foam(); this.word('PFFFFT!', '#ffffff', 2.6); }
+          m.jolt(2.5);
+        } else if (e.type === 'sail') {
+          if (mine) this.sound.sail(e.on);
         } else if (e.type === 'respawn') {
           fx.burst(k.pos, 14, 4, 0.4);
           if (mine) chase.snap(k);
@@ -150,7 +203,7 @@ export class Session {
       k.events.length = 0;
     });
     for (const e of race.events) if (e.type === 'pass') {
-      if (e.by === me) this.talk(e.of, 'passed');
+      if (e.by === me) { this.talk(e.of, 'passed'); this.sound.pass(); }
       else if (e.of === me || Math.random() < 0.25) this.talk(e.by, 'pass');
     }
     race.events.length = 0;
@@ -169,6 +222,7 @@ export class Session {
       if (!far) m.root.updateMatrixWorld(true);
       if (i > 0 && !far) this.fx.trail(r.kart, m.root, dt);
     });
+    this.updateGhost(a);
     this.fx.update(this.player.kart, me.root, dt);
     this.props.update();
 
@@ -213,12 +267,7 @@ export class Session {
   leaveMenu() { this.cam.clearViewOffset(); }
 
   dispose() {
-    this.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      m.geometry?.dispose?.();
-      const mt = m.material as (THREE.Material & { map?: THREE.Texture | null }) | undefined;
-      if (mt && !Array.isArray(mt) && mt.map) { mt.map.dispose(); mt.dispose(); }
-    });
+    disposeTree(this.scene);
     this.sun.dispose();
     this.race.dispose();
   }

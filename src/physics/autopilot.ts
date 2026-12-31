@@ -13,7 +13,7 @@ export function autopilot(kart: Kart, track: Track, opts = { drift: true, line: 
   const err = wrapAngle(want - dir); // + = nach links
   const curv = track.at(w.s + v * 0.5).curv;
   const drift = opts.drift && (kart.drifting ? Math.abs(curv) > 0.012 : Math.abs(curv) > 0.028) && kart.grounded;
-  const vmax = Math.sqrt(17 / Math.max(Math.abs(track.at(w.s + v * 0.9).curv), 0.005));
+  const vmax = Math.sqrt((17 * track.gripScale) / Math.max(Math.abs(track.at(w.s + v * 0.9).curv), 0.005));
   let steer = clamp(-err * 3.2, -1, 1);
   if (drift && !kart.drifting) steer = -Math.sign(curv);
   return { steer, brake: v > vmax * 1.12, drift };

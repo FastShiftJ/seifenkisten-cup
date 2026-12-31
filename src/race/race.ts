@@ -36,6 +36,8 @@ export class Race {
   time = 0;
   running = false;
   events: RaceEvent[] = [];
+  /** Tempofaktor aller Gegner (steigt mit dem Ausbau des Spielers) */
+  rivalPace = 1;
   private run = 1;
 
   constructor(readonly track: Track, playerTune: Tuning, opponents: boolean) {
@@ -44,6 +46,7 @@ export class Race {
     this.racers.push(this.player);
     if (opponents) for (const p of PERSONAS) {
       const kart = new Kart(this.pw.world, track, { ...DEFAULT_TUNING, wobble: 1.1 });
+      kart.extra = p.look.extra;
       this.racers.push({ name: p.name, look: p.look, kart, persona: p, ai: null, time: null, place: 1, runoutU: 0 });
     }
     this.karts = this.racers.map((r) => r.kart);
@@ -60,6 +63,7 @@ export class Race {
     this.racers.forEach((r, i) => {
       const slot = n === 1 ? null : GRID[(i + n - 1) % n];
       r.kart.frozen = true; r.kart.events = []; r.kart.pace = 1;
+      r.kart.refillExtra();
       r.kart.placeAt(this.track.def.startS - (slot ? slot[0] : 0), slot ? slot[1] : 0, 0);
       r.time = null; r.place = slot ? ((i + n - 1) % n) + 1 : 1;
       r.runoutU = (i - (n - 1) / 2) * 2.2;
@@ -93,7 +97,7 @@ export class Race {
         const gap = this.player.time === null ? k.where.s - me.where.s : 0;
         const rubber = 1 - clamp(gap / 130, -1, 1) * (gap > 0 ? 0.1 : 0.05);
         const t = clamp((k.where.s - startS) / (finishS - startS), 0, 1);
-        k.pace = lerp(k.pace, r.persona!.pace * rubber * (r.persona!.mood?.(t) ?? 1), damp(1.5, DT));
+        k.pace = lerp(k.pace, r.persona!.pace * this.rivalPace * (this.track.def.level ?? 1) * rubber * (r.persona!.mood?.(t) ?? 1), damp(1.5, DT));
       } else i = input;
       this.pw.armSigns(k.pos);
       k.preStep(i);

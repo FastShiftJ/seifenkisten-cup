@@ -1,6 +1,7 @@
 import { beforeAll, it } from 'vitest';
 import { initPhysics } from '../src/physics/world';
+import { canyonTrack } from '../src/track/canyonTrack';
 import { runRaces } from './raceSim';
 
 beforeAll(initPhysics);
-it('Hühnerhof-Hang: alle sechs kommen ins Ziel (b)', () => runRaces('Rennen', 3, 3), 60000);
+it(`${canyonTrack.name}: alle sechs kommen ins Ziel`, () => runRaces(canyonTrack, 1, 3), 60000);

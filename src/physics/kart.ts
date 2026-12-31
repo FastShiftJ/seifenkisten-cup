@@ -10,7 +10,12 @@ export interface KartInput {
   steer: number;
   brake: boolean;
   drift: boolean;
+  /** Segel hissen / Feuerlöscher zünden */
+  extra?: boolean;
 }
+
+export type ExtraKind = 'none' | 'sail' | 'foam';
+export const FOAM_SHOTS = 3;
 
 export interface Wheel {
   readonly mount: Vector3;
@@ -27,11 +32,13 @@ export type KartEvent =
   | { type: 'land'; force: number; air: number }
   | { type: 'boost'; level: number }
   | { type: 'driftStart' }
+  | { type: 'foam' }
+  | { type: 'sail'; on: boolean }
   | { type: 'respawn' };
 
 export const WHEEL_R = 0.34;
 const REST = 0.36;
-const MASS = 170;
+const BASE_MASS = 170;
 const HALF = { x: 0.52, y: 0.26, z: 0.98 };
 /** Driftzeit bis Stufe 1 / 2 */
 export const DRIFT_T = [0.65, 1.6];
@@ -71,6 +78,17 @@ export class Kart {
   pace = 1;
   /** Sekunden ohne Zusammenstoß mit anderen Kisten */
   ghost = 0;
+  mass = BASE_MASS;
+  /** 0..1 Anteil des Wiesen-Nachteils, den die Räder schlucken */
+  offroad = 0;
+  extra: ExtraKind = 'none';
+  /** Feuerlöscher: Schüsse; Segel: Wind 0..1 */
+  shots = FOAM_SHOTS;
+  wind = 1;
+  foamTime = 0;
+  sailing = false;
+  onIce = false;
+  private extraHeld = false;
   where: Where;
   /** Querbeschleunigung für das Wackeln */
   readonly accel = new Vector3();
@@ -84,9 +102,9 @@ export class Kart {
 
   constructor(private world: RAPIER.World, private track: Track, public tune: Tuning) {
     this.body = world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setCanSleep(false)
-        .setAdditionalMassProperties(MASS, { x: 0, y: -0.12, z: 0 }, { x: 75, y: 85, z: 42 }, { x: 0, y: 0, z: 0, w: 1 }),
+      RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setCanSleep(false),
     );
+    this.setMass(BASE_MASS);
     this.collider = world.createCollider(
       RAPIER.ColliderDesc.roundCuboid(HALF.x, HALF.y - 0.1, HALF.z - 0.1, 0.1)
         .setDensity(0).setFriction(0.12).setRestitution(0.25).setCollisionGroups(GROUPS.kart),
@@ -98,6 +116,13 @@ export class Kart {
     this.wheels = [w(0.62, 0.78), w(-0.62, 0.78), w(0.62, -0.78), w(-0.62, -0.78)];
     this.where = track.locate(0, 0);
     this.placeAt(track.def.startS, 0, 0);
+  }
+
+  /** Schwerere Kisten schieben mehr, rollen aber träger an. */
+  setMass(kg: number) {
+    this.mass = kg;
+    const k = kg / BASE_MASS;
+    this.body.setAdditionalMassProperties(kg, { x: 0, y: -0.12, z: 0 }, { x: 75 * k, y: 85 * k, z: 42 * k }, { x: 0, y: 0, z: 0, w: 1 }, true);
   }
 
   placeAt(s: number, u: number, speed: number, branch = -1) {
@@ -150,6 +175,7 @@ export class Kart {
     if (this.collider.collisionGroups() !== g) this.collider.setCollisionGroups(g);
     this.ghost = Math.max(0, this.ghost - dt);
 
+    this.updateExtra(!!input.extra, dt);
     const contacts = this.suspension(dt);
     const wasGrounded = this.grounded;
     this.grounded = contacts >= 2;
@@ -172,11 +198,29 @@ export class Kart {
     this.preVel.copy(v);
   }
 
+  private updateExtra(on: boolean, dt: number) {
+    const press = on && !this.extraHeld;
+    this.extraHeld = on;
+    this.foamTime = Math.max(0, this.foamTime - dt);
+    if (this.frozen) { this.sailing = false; return; }
+    if (this.extra === 'foam' && press && this.shots > 0 && this.foamTime <= 0) {
+      this.shots--;
+      this.foamTime = 0.95;
+      this.events.push({ type: 'foam' });
+    } else if (this.extra === 'sail') {
+      const was = this.sailing;
+      this.sailing = on && this.wind > (was ? 0 : 0.15);
+      this.wind = clamp(this.wind + (this.sailing ? -dt / 2.6 : dt / 8), 0, 1);
+      if (was !== this.sailing) this.events.push({ type: 'sail', on: this.sailing });
+    }
+  }
+  refillExtra() { this.shots = FOAM_SHOTS; this.wind = 1; this.foamTime = 0; this.sailing = false; }
+
   /** Vier Strahlen nach unten, je eine Feder. Schreibt Impulse in vel/ang. */
   private suspension(dt: number) {
     const t = this.tune;
-    const k = (MASS * t.gravity) / (4 * t.springSag);
-    const c = 2 * t.springDamp * Math.sqrt((k * MASS) / 4);
+    const k = (this.mass * t.gravity) / (4 * t.springSag);
+    const c = 2 * t.springDamp * Math.sqrt((k * this.mass) / 4);
     let n = 0;
     _d.copy(this.up).negate();
     const N = _t.set(0, 0, 0);
@@ -204,10 +248,10 @@ export class Kart {
       // progressive Feder: ab 24 cm deutlich härter, damit Landungen nicht durchschlagen
       const f = k * comp + k * 3 * Math.max(0, comp - 0.24) + c * clamp(rate, -6, 9);
       if (f <= 0) continue;
-      const j = Math.min(f, MASS * 60) * dt;
+      const j = Math.min(f, this.mass * 60) * dt;
       // Impuls entlang der Fahrzeug-Hochachse/Boden gemischt
       _v.set(hit.normal.x, hit.normal.y, hit.normal.z).multiplyScalar(j);
-      this.vel.addScaledVector(_v, 1 / MASS);
+      this.vel.addScaledVector(_v, 1 / this.mass);
       this.addTorqueImpulse(arm, _v);
     }
     if (n) this.normal.lerp(N.normalize(), damp(25, dt)).normalize();
@@ -218,7 +262,8 @@ export class Kart {
   private addTorqueImpulse(arm: Vector3, impulse: Vector3) {
     // Drehimpuls in Fahrzeugkoordinaten mit diagonaler Trägheit
     const l = new Vector3().crossVectors(arm, impulse).applyQuaternion(_q.copy(this.quat).conjugate());
-    l.set(l.x / 75, 0, l.z / 42).applyQuaternion(this.quat);
+    const m = this.mass / BASE_MASS;
+    l.set(l.x / (75 * m), 0, l.z / (42 * m)).applyQuaternion(this.quat);
     this.ang.add(l);
   }
 
@@ -228,8 +273,10 @@ export class Kart {
     const left = _d.crossVectors(n, f);
     let vf = v.dot(f), vl = v.dot(left);
     const vn = v.dot(n);
-    const rough = this.where.onRoad ? 0 : 1;
-    const gripMul = rough ? 0.72 : 1;
+    const rough = this.where.onRoad ? 0 : 1 - this.offroad;
+    const patch = this.track.patchAt(this.where);
+    this.onIce = patch === 'ice';
+    const gripMul = (1 - 0.28 * rough) * (this.onIce ? 0.42 : 1) * (this.sailing ? 0.82 : 1) * this.track.gripScale;
 
     // --- Längs: Hang, Widerstand, Anschieben, Bremse, Boost
     const sp = Math.hypot(vf, vl);
@@ -240,15 +287,17 @@ export class Kart {
       vf = vl = 0;
     } else {
       if (f.y < 0) a += -f.y * t.gravity * t.slopeBoost * this.pace;
-      a -= Math.sign(vf) * (0.25 + (t.drag / (this.pace * this.pace)) * (1 - 0.35 * this.draft) * vf * vf + rough * 0.16 * Math.abs(vf));
+      a -= Math.sign(vf) * (0.25 + (t.drag / (this.pace * this.pace)) * (1 - 0.35 * this.draft) * vf * vf + (rough * 0.16 + (patch === 'sand' ? 0.3 : 0)) * Math.abs(vf));
       if (input.brake) {
         if (vf > 0.8) a -= t.brake * gripMul;
         else if (vf > -3.5) { a -= 7; this.pushing = true; }
       } else if (vf < 7) {
-        a += 6.5 * (1 - Math.max(0, vf) / 7);
+        a += 6.5 * (BASE_MASS / this.mass) * (1 - Math.max(0, vf) / 7);
         this.pushing = vf < 5;
       }
       if (vf > 6) a += 2.6 * this.draft;
+      if (this.foamTime > 0) a += vf < 36 ? 7 : 0;
+      if (this.sailing) a += vf < 33 ? 2.2 : 0;
       if (this.boostTime > 0) {
         this.boostTime -= dt;
         a += t.boost * (vf < 34 ? 1 : 0);
@@ -271,7 +320,7 @@ export class Kart {
     let yawRate: number, yawResp = t.steerResponse;
     if (this.drifting) {
       // auf der Wiese lädt der Drift kaum
-      this.driftTime += dt * (rough ? 0.25 : 1);
+      this.driftTime += dt * (this.where.onRoad ? 1 : 0.25);
       const dir = this.drifting;
       const inward = clamp(steerL * dir, -1, 1);
       const turn = lerp(0.35, 1.45, (inward + 1) / 2) * dir;
@@ -349,6 +398,12 @@ export class Kart {
     // etwas Luftlenkung, damit man Landungen korrigieren kann
     const left = _d.set(this.fwd.z, 0, -this.fwd.x).normalize();
     v.addScaledVector(left, -this.steer * 3.5 * dt);
+    if (this.sailing) {
+      // Segel im Sprung: gleiten
+      if (v.y < 0) v.y += this.tune.gravity * 0.45 * dt;
+      v.addScaledVector(this.fwd, 0.8 * dt);
+    }
+    if (this.foamTime > 0) v.addScaledVector(this.fwd, 5 * dt);
     this.speed = v.dot(this.fwd);
     this.slip = v.dot(left);
     if (this.airTime > 0.3 && this.drifting) this.endDrift(false);

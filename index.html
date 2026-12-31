@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Seifenkisten-Cup</title>
-<meta name="claude:search" content="Seifenkisten-Cup: ein 3D-Rennspiel im Comic-Stil. Man steuert eine Holzkiste mit Fahrer eine Bergstrecke hinunter, driftet durch Kurven und springt über Schanzen. Rennen gegen fünf eigenwillige Gegner mit Abkürzungen, Hühnern und Windschatten, dazu eine Teststrecke mit Reglern fürs Fahrgefühl. Bedienung per Tastatur oder Touch.">
+<meta name="claude:search" content="Seifenkisten-Cup: ein 3D-Rennspiel im Comic-Stil. Man steuert eine Holzkiste mit Fahrer eine Bergstrecke hinunter, driftet durch Kurven und springt über Schanzen. Rennen gegen fünf eigenwillige Gegner auf drei Strecken mit Abkürzungen, Hühnern und Windschatten, Cup-Wertung, Werkstatt mit Teilen zum Kaufen und Zeitfahren gegen den eigenen Geist. Bedienung per Tastatur oder Touch.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,12 +17,14 @@
     <div class="clock"><div id="place"><b id="placeN">6</b><span>/6</span></div><b id="time">0:00,00</b><span id="best"></span></div>
     <div class="route" id="route" aria-hidden="true"></div>
     <div id="draft">Windschatten</div>
+    <div id="extraHud"><kbd>↑</kbd><span id="extraName"></span><i id="extraGauge"></i></div>
     <div class="speed"><b id="kmh">0</b><span>km/h</span><div class="charge"><i id="charge"></i></div></div>
     <div id="msg" role="status"></div>
   </div>
   <div id="touch">
     <div id="pad"><div id="base"><span></span><div id="knob"></div><span></span></div></div>
     <button id="tBrake" type="button">Bremse</button>
+    <button id="tExtra" type="button"><span id="tExtraName"></span><i id="tExtraGauge"></i></button>
     <button id="tDrift" type="button">Drift</button>
   </div>
   <nav>
@@ -30,37 +32,62 @@
     <button id="bTune" type="button" aria-label="Fahrgefühl einstellen"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.6"/><circle cx="15" cy="17" r="2.6"/></svg></button>
     <button id="bPause" type="button" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
   </nav>
-  <section id="menu">
+  <section id="menu" class="scroll">
     <h1>Seifenkisten-<br>Cup</h1>
-    <p class="sub">Hühnerhof-Hang: sechs Kisten, ein Berg, sehr viele Hühner.</p>
+    <div class="modes">
+      <button id="bCup" class="big" type="button"><b>Cup fahren</b><small id="cupInfo"></small></button>
+      <button id="bRace" type="button"><b>Einzelrennen</b><small>Fünf Gegner, Preisgeld</small></button>
+      <button id="bTime" type="button"><b>Zeitfahren</b><small>Gegen deinen Geist</small></button>
+      <button id="bGarage" type="button"><b>Werkstatt</b><small id="garageInfo"></small></button>
+    </div>
     <dl class="keys">
       <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Lenken</dd></div>
       <div><dt><kbd>Leertaste</kbd></dt><dd>Drift</dd></div>
       <div><dt><kbd>↓</kbd></dt><dd>Bremse</dd></div>
-      <div><dt><kbd>R</kbd></dt><dd>Neustart</dd></div>
+      <div><dt><kbd>↑</kbd></dt><dd>Extra</dd></div>
     </dl>
-    <p class="touchhelp">Linker Daumen lenkt: auflegen und seitlich ziehen. Rechts sind Drift und Bremse.</p>
-    <p class="tip">Rollen tut sie von allein. Drift in der Kurve halten, bis der Staub orange wird, dann loslassen: Das gibt Schub. Dicht hinter anderen saugt dich der Windschatten mit.</p>
-    <div class="btns"><button id="bStart" class="big" type="button">Rennen fahren</button><button id="bTest" class="alt" type="button">Teststrecke</button></div>
+    <p class="touchhelp">Linker Daumen lenkt: auflegen und seitlich ziehen. Rechts sind Drift, Bremse und dein Extra.</p>
+    <p class="tip">Rollen tut sie von allein. Drift in der Kurve halten, bis der Staub orange wird, dann loslassen: Das gibt Schub.</p>
+    <p id="nosave" hidden>Dieser Browser speichert hier nichts: Taler und Teile sind nach dem Schließen weg.</p>
+    <div class="toggles"></div>
   </section>
-  <section id="done">
+  <section id="tracks">
+    <header><button class="back" data-back type="button">Zurück</button><h2 id="tracksTitle"></h2></header>
+    <div id="cards" class="scroll"></div>
+  </section>
+  <section id="garage">
+    <header><button class="back" data-back type="button">Zurück</button><h2>Werkstatt</h2><span class="money"></span></header>
+    <div id="slots" role="tablist"></div>
+    <div id="parts" class="scroll"></div>
+    <div id="stats"></div>
+  </section>
+  <section id="done" class="scroll">
     <h2 id="doneTitle">Im Ziel!</h2>
     <p class="result" id="doneTime"></p>
     <p id="doneInfo"></p>
+    <p id="prize"></p>
     <ol id="ranks"></ol>
-    <div class="btns"><button id="bAgain" class="big" type="button">Nochmal</button><button id="bMenu2" class="alt" type="button">Menü</button></div>
+    <div class="btns"><button id="bNext" class="big" type="button">Weiter</button><button id="bAgain" class="big" type="button">Nochmal</button><button id="bShop" class="alt" type="button">Werkstatt</button><button id="bMenu2" class="alt" type="button">Menü</button></div>
+  </section>
+  <section id="cup" class="scroll">
+    <h2 id="cupTitle"></h2>
+    <p id="cupText"></p>
+    <ol id="cupRanks"></ol>
+    <div class="btns"><button id="bCupNext" class="big" type="button"></button><button id="bCupShop" class="alt" type="button">Werkstatt</button><button id="bCupMenu" class="alt" type="button">Menü</button></div>
   </section>
   <section id="pause">
     <h2>Pause</h2>
     <button id="bResume" class="big" type="button">Weiter</button>
     <button id="bPRestart" type="button" class="alt">Neustart</button>
     <button id="bMenu" type="button" class="alt">Zum Menü</button>
+    <div class="toggles"></div>
   </section>
   <section id="tune">
     <header><h2>Fahrgefühl</h2><button id="bTuneClose" class="big" type="button">Weiterfahren</button></header>
     <div id="sliders" class="scroll"></div>
     <footer><button id="bReset" type="button" class="alt">Standard</button><button id="bCopy" type="button" class="alt">Werte kopieren</button><output id="copyOut"></output></footer>
   </section>
+  <div class="money corner"></div>
   <div id="load">Kiste wird zusammengenagelt …</div>
 </div>
 <script type="module" src="/src/main.ts"></script>

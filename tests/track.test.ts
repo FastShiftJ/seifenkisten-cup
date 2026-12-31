@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Track } from '../src/track/track';
-import { testTrack } from '../src/track/testTrack';
-import { henTrack } from '../src/track/henTrack';
+import { ALL_TRACKS } from '../src/track';
 import { writeFileSync } from 'node:fs';
 
-const TRACKS = [testTrack, henTrack].map((d) => new Track(d));
+const TRACKS = ALL_TRACKS.map((d) => new Track(d));
 
 if (process.env.MAP) {
-  const t = TRACKS[1];
+  const t = TRACKS[Number(process.env.MAPI)];
   writeFileSync(process.env.MAP, JSON.stringify({ nx: t.nx, nz: t.nz, h: [...t.heights], c: [...t.cutEdge], m: [...t.latU].map((u, i) => Math.abs(u) - t.halfW[i]),
     l: Array.from({ length: Math.floor(t.length / 50) }, (_, i) => { const p = t.at(i * 50); return [i * 50, (p.x - t.x0) / 1.5, (p.z - t.z0) / 1.5]; }) }));
 }

@@ -3,9 +3,12 @@ import { noise2, rng } from '../core/math';
 import type { PhysicsWorld } from '../physics/world';
 import { CELL, type Deco, type PropKind, type Track } from '../track/track';
 import { PAL, ball, box, cartoon, cartoonInstances, cyl, ramp, textTexture, type Piece } from './toon';
+import { themeOf, type Theme } from './themes';
 
 // ---------------------------------------------------------------- Gelände
-function terrainMaterial(track: Track) {
+const glsl = (c: number) => `hex(${(c >> 16) & 255}.,${(c >> 8) & 255}.,${c & 255}.)`;
+
+function terrainMaterial(track: Track, T: Theme) {
   const N = 128, px = new Uint8Array(N * N);
   // kachelbares Rauschen
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -23,6 +26,8 @@ function terrainMaterial(track: Track) {
   tex.generateMipmaps = true; tex.needsUpdate = true;
 
   const m = new THREE.MeshToonMaterial({ gradientMap: ramp });
+  // sonst nimmt three.js für alle Strecken den zuerst übersetzten Boden
+  m.customProgramCacheKey = () => `boden-${track.def.theme ?? 'farm'}`;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.noiseT = { value: tex };
     sh.uniforms.lineS = { value: new THREE.Vector2(track.def.startS + 1.6, track.def.finishS) };
@@ -38,27 +43,27 @@ function terrainMaterial(track: Track) {
         float n1 = texture2D(noiseT, vWp.xz * 0.011).r, n2 = texture2D(noiseT, vWp.xz * 0.06).r;
         float au = abs(vRoad.x), hw = vRoad.z, s = vRoad.y;
         // Wiese in drei klaren Tönen
-        vec3 grass = mix(hex(126.,203.,68.), hex(152.,219.,80.), edge(0.5, n1 + (n2 - 0.5) * 0.35));
-        grass = mix(grass, hex(103.,186.,66.), edge(0.63, 1.0 - n1 + (n2 - 0.5) * 0.3));
-        vec3 rock = mix(hex(214.,170.,112.), hex(190.,143.,92.), edge(0.5, n2));
+        vec3 grass = mix(${glsl(T.ground[0])}, ${glsl(T.ground[1])}, edge(0.5, n1 + (n2 - 0.5) * 0.35));
+        grass = mix(grass, ${glsl(T.ground[2])}, edge(0.63, 1.0 - n1 + (n2 - 0.5) * 0.3));
+        vec3 rock = mix(${glsl(T.rock[0])}, ${glsl(T.rock[1])}, edge(0.5, n2));
         grass = mix(grass, rock, 1.0 - edge(0.70, vNy + (n2 - 0.5) * 0.12));
         // Schotterweg mit Fahrspuren
         float wob = (n2 - 0.5) * 0.35, d = au + wob;
-        vec3 road = mix(hex(240.,205.,146.), hex(230.,189.,126.), edge(0.52, n1 * 0.4 + n2 * 0.6));
+        vec3 road = mix(${glsl(T.road[0])}, ${glsl(T.road[1])}, edge(0.52, n1 * 0.4 + n2 * 0.6));
         float rut = 1.0 - edge(0.42 + (n2 - 0.5) * 0.3, abs(au - 1.7));
-        road = mix(road, hex(218.,172.,108.), rut * 0.8);
+        road = mix(road, ${glsl(T.rut)}, rut * 0.8);
         float peb = texture2D(noiseT, vWp.xz * 0.31).r;
-        road = mix(road, hex(196.,148.,92.), edge(0.80, peb));
+        road = mix(road, ${glsl(T.pebble)}, edge(0.80, peb));
         // Abkürzung: schmaler, dunklerer Trampelpfad
         float ce = vCut + wob * 1.3;
-        vec3 trail = mix(hex(214.,170.,110.), hex(198.,150.,94.), edge(0.5, n1 * 0.3 + n2 * 0.7));
-        trail = mix(trail, hex(150.,104.,64.), edge(0.76, peb));
+        vec3 trail = mix(${glsl(T.trail[0])}, ${glsl(T.trail[1])}, edge(0.5, n1 * 0.3 + n2 * 0.7));
+        trail = mix(trail, ${glsl(T.trail[2])}, edge(0.76, peb));
         vec3 off = mix(trail, grass, edge(0.0, ce));
-        off = mix(off, hex(92.,58.,38.), edge(-0.08, ce) * (1.0 - edge(0.08, ce)));
+        off = mix(off, ${glsl(T.line)}, edge(-0.08, ce) * (1.0 - edge(0.08, ce)));
         vec3 col = mix(road, off, edge(hw, d));
         // getuschter Rand
         float line = edge(hw - 0.09, d) * (1.0 - edge(hw + 0.09, d)) * step(0.0, ce);
-        col = mix(col, hex(92.,58.,38.), line);
+        col = mix(col, ${glsl(T.line)}, line);
         // Curbs in engen Kurven
         float inKerb = edge(hw - 0.75, au) * (1.0 - edge(hw + 0.12, au)) * step(0.022, abs(vRoad.w)) * step(0.2, vCut);
         float k = fract(s / 3.0);
@@ -78,10 +83,10 @@ function terrainMaterial(track: Track) {
   return m;
 }
 
-export function buildTerrain(track: Track) {
+export function buildTerrain(track: Track, T: Theme) {
   const { nx, nz, heights: h } = track;
   const g = new THREE.Group();
-  const mat = terrainMaterial(track);
+  const mat = terrainMaterial(track, T);
   const H = (i: number, j: number) => h[Math.max(0, Math.min(nz - 1, j)) * nx + Math.max(0, Math.min(nx - 1, i))];
   const STEP = 56;
   const v = new THREE.Vector3();
@@ -131,6 +136,33 @@ const TREE: Piece[] = [
   { g: ball(1.05, 7, 5), c: PAL.leafLight, p: [0.8, 3.9, 0.3] },
   { g: ball(0.95, 7, 5), c: PAL.leafLight, p: [-0.9, 3.7, -0.3] },
 ];
+const SNOW_PINE: Piece[] = [
+  { g: cyl(0.22, 0.32, 1.6, 7), c: PAL.trunk, p: [0, 0.7, 0] },
+  { g: new THREE.ConeGeometry(1.9, 2.4, 9), c: 0x3a8a78, p: [0, 2.3, 0] },
+  { g: new THREE.ConeGeometry(1.45, 2.1, 9), c: 0x4a9c86, p: [0, 3.6, 0] },
+  { g: new THREE.ConeGeometry(1.0, 1.9, 9), c: PAL.white, p: [0, 4.85, 0] },
+  { g: new THREE.ConeGeometry(1.52, 0.9, 9), c: PAL.white, p: [0, 4.2, 0], s: [0.72, 1, 0.72], flat: true },
+];
+const SNOWMAN: Piece[] = [
+  { g: ball(0.9, 12, 9), c: PAL.white, p: [0, 0.7, 0] }, { g: ball(0.65, 12, 9), c: PAL.white, p: [0, 1.85, 0] }, { g: ball(0.46, 12, 9), c: PAL.white, p: [0, 2.75, 0] },
+  { g: new THREE.ConeGeometry(0.1, 0.55, 7), c: PAL.orange, p: [0, 2.75, 0.62], r: [Math.PI / 2, 0, 0] },
+  { g: ball(0.07, 6, 5), c: PAL.dark, p: [0.17, 2.9, 0.4], flat: true }, { g: ball(0.07, 6, 5), c: PAL.dark, p: [-0.17, 2.9, 0.4], flat: true },
+  { g: cyl(0.33, 0.33, 0.45, 12), c: PAL.dark, p: [0, 3.35, 0] }, { g: cyl(0.52, 0.52, 0.07, 14), c: PAL.dark, p: [0, 3.13, 0] },
+  { g: new THREE.TorusGeometry(0.42, 0.11, 7, 14), c: PAL.red, p: [0, 2.36, 0], r: [Math.PI / 2, 0, 0] },
+];
+const CACTUS: Piece[] = [
+  { g: new THREE.CapsuleGeometry(0.42, 2.9, 4, 10), c: 0x3fa35f, p: [0, 1.8, 0] },
+  { g: new THREE.CapsuleGeometry(0.26, 0.7, 3, 8), c: 0x4fb56c, p: [0.68, 1.7, 0], r: [0, 0, Math.PI / 2] },
+  { g: new THREE.CapsuleGeometry(0.26, 0.9, 3, 8), c: 0x4fb56c, p: [1.05, 2.3, 0] },
+  { g: new THREE.CapsuleGeometry(0.24, 0.6, 3, 8), c: 0x4fb56c, p: [-0.62, 2.2, 0], r: [0, 0, Math.PI / 2] },
+  { g: new THREE.CapsuleGeometry(0.24, 0.7, 3, 8), c: 0x4fb56c, p: [-0.95, 2.75, 0] },
+  { g: ball(0.2, 8, 6), c: 0xff6f91, p: [0, 3.75, 0] },
+];
+/** Felsnadel aus Schichten */
+const SPIRE: Piece[] = [
+  { g: cyl(1.5, 1.9, 1.7, 8), c: 0xc8603a, p: [0, 0.7, 0] }, { g: cyl(1.25, 1.35, 1.3, 8), c: 0xe58a56, p: [0.1, 2.1, 0] },
+  { g: cyl(1.05, 1.2, 1.3, 8), c: 0xc8603a, p: [0, 3.4, 0.1] }, { g: cyl(1.35, 1.1, 0.9, 8), c: 0xe58a56, p: [0, 4.5, 0] },
+];
 const ROCK: Piece[] = [
   { g: new THREE.IcosahedronGeometry(1.1, 0), c: PAL.rock, p: [0, 0.25, 0], s: [1, 0.8, 0.9] },
   { g: new THREE.IcosahedronGeometry(0.6, 0), c: 0xcac1bc, p: [0.9, 0, 0.4], s: [1, 0.8, 1] },
@@ -154,16 +186,17 @@ function place(list: Deco[], pieces: Piece[], out: THREE.Group) {
   }
 }
 
-function tufts(track: Track) {
+function tufts(track: Track, T: Theme) {
   const r = rng(33), blade = new THREE.ConeGeometry(0.07, 0.42, 4);
-  const tuft: Piece[] = [-0.35, 0, 0.35].map((a, i) => ({ g: blade, c: i === 1 ? 0x6cc040 : 0x59ab3c, p: [a * 0.3, 0.17, 0], r: [0, 0, -a], flat: true }));
+  const tuft: Piece[] = [-0.35, 0, 0.35].map((a, i) => ({ g: blade, c: i === 1 ? T.tuft[0] : T.tuft[1], p: [a * 0.3, 0.17, 0], r: [0, 0, -a], flat: true }));
   const flower = (c: number): Piece[] => [
-    { g: cyl(0.025, 0.025, 0.36, 4), c: 0x59ab3c, p: [0, 0.18, 0], flat: true },
+    { g: cyl(0.025, 0.025, 0.36, 4), c: T.tuft[1], p: [0, 0.18, 0], flat: true },
     { g: ball(0.12, 7, 5), c, p: [0, 0.4, 0], s: [1, 0.5, 1], flat: true },
     { g: ball(0.055, 5, 4), c: PAL.yellow, p: [0, 0.45, 0], flat: true },
   ];
   const g = new THREE.Group(), o = new THREE.Object3D();
-  const kinds: [Piece[], number][] = [[tuft, 9], [flower(0xffffff), 2], [flower(PAL.orange), 1.6]];
+  const kinds: [Piece[], number][] = T.plants === 'farm'
+    ? [[tuft, 9], [flower(T.flowers[0]), 2], [flower(T.flowers[1]), 1.6]] : [[tuft, 4], [flower(T.flowers[0]), 0.7]];
   for (const [pieces, per] of kinds) for (let s0 = 0; s0 < track.length; s0 += 100) {
     const n = Math.round(per * 14);
     const { group, mesh } = cartoonInstances(pieces, n, { shadow: false, outline: false });
@@ -201,19 +234,19 @@ function arch(track: Track, s: number, text: string, bg: string) {
 }
 
 /** Rote Bilderbuch-Scheune. */
-function barn(track: Track, s: number, u: number, yaw: number) {
+function barn(track: Track, s: number, u: number, yaw: number, B: Theme['barn']) {
   const p = track.pos(s, u);
   const P: Piece[] = [
-    { g: box(8.4, 12, 10.8), c: 0xd8472f, p: [0, -1, 0] },
-    { g: box(8.8, 0.5, 11.2), c: PAL.cream, p: [0, 4.9, 0] },
+    { g: box(8.4, 12, 10.8), c: B.wall, p: [0, -1, 0] },
+    { g: box(8.8, 0.5, 11.2), c: B.trim, p: [0, 4.9, 0] },
   ];
-  for (const d of [-1, 1]) P.push({ g: box(5.6, 0.35, 12), c: 0x7a4a3a, p: [d * 2.3, 6.5, 0], r: [0, 0, -d * 0.68] });
+  for (const d of [-1, 1]) P.push({ g: box(5.6, 0.35, 12), c: B.roof, p: [d * 2.3, 6.5, 0], r: [0, 0, -d * 0.68] });
   for (const z of [-5.45, 5.45]) {
-    P.push({ g: new THREE.CylinderGeometry(4.75, 4.75, 0.1, 3), c: 0xd8472f, p: [0, 5.7, z * 0.99], r: [Math.PI / 2, 0, 0], s: [1, 1, 0.72] });
-    P.push({ g: box(3.4, 3.8, 0.12), c: PAL.cream, p: [0, 1.4, z], flat: true }, { g: box(3, 3.4, 0.16), c: 0xb33a26, p: [0, 1.4, z], flat: true });
-    for (const r of [0.85, -0.85]) P.push({ g: box(0.25, 4.4, 0.2), c: PAL.cream, p: [0, 1.4, z], r: [0, 0, r], flat: true });
+    P.push({ g: new THREE.CylinderGeometry(4.75, 4.75, 0.1, 3), c: B.wall, p: [0, 5.7, z * 0.99], r: [Math.PI / 2, 0, 0], s: [1, 1, 0.72] });
+    P.push({ g: box(3.4, 3.8, 0.12), c: B.trim, p: [0, 1.4, z], flat: true }, { g: box(3, 3.4, 0.16), c: B.door, p: [0, 1.4, z], flat: true });
+    for (const r of [0.85, -0.85]) P.push({ g: box(0.25, 4.4, 0.2), c: B.trim, p: [0, 1.4, z], r: [0, 0, r], flat: true });
   }
-  for (const x of [-4.25, 4.25]) for (const z of [-3, 0, 3]) P.push({ g: box(0.14, 1.2, 1.2), c: PAL.cream, p: [x, 2.8, z], flat: true }, { g: box(0.18, 0.85, 0.85), c: 0x6fc0ee, p: [x, 2.8, z], flat: true });
+  for (const x of [-4.25, 4.25]) for (const z of [-3, 0, 3]) P.push({ g: box(0.14, 1.2, 1.2), c: B.trim, p: [x, 2.8, z], flat: true }, { g: box(0.18, 0.85, 0.85), c: 0x6fc0ee, p: [x, 2.8, z], flat: true });
   const g = new THREE.Group();
   g.add(cartoon(P));
   g.position.set(p.x, p.y, p.z); g.rotation.y = p.heading + yaw;
@@ -257,7 +290,7 @@ function bunting(track: Track, s: number) {
 }
 
 // ---------------------------------------------------------------- Himmel
-export function buildSky() {
+export function buildSky(T: Theme) {
   const g = new THREE.Group();
   const dome = new THREE.Mesh(new THREE.SphereGeometry(850, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
@@ -266,8 +299,8 @@ export function buildSky() {
       vec3 hex(float r,float g,float b){return pow(vec3(r,g,b)/255.0,vec3(2.2));}
       void main(){
         float y = vP.y;
-        vec3 c = mix(hex(191.,230.,245.), hex(120.,205.,245.), smoothstep(0.02,0.25,y));
-        c = mix(c, hex(52.,160.,235.), smoothstep(0.2,0.75,y));
+        vec3 c = mix(${glsl(T.sky[0])}, ${glsl(T.sky[1])}, smoothstep(0.02,0.25,y));
+        c = mix(c, ${glsl(T.sky[2])}, smoothstep(0.2,0.75,y));
         // Rasterpunkte wie im gedruckten Comic
         vec2 q = vec2(atan(vP.x, vP.z) * 38.0, y * 46.0);
         q.x += 0.5 * mod(floor(q.y), 2.0);
@@ -282,11 +315,7 @@ export function buildSky() {
   g.add(dome);
 
   // Bergketten als flache Kulissen mit Tuschelinie
-  const layers = [
-    { r: 800, y: 60, a: 130, f: 7, c: 0xa5d3ea, snow: true, seed: 3 },
-    { r: 720, y: 5, a: 90, f: 11, c: 0x8cc9c8, snow: false, seed: 8 },
-    { r: 640, y: -45, a: 60, f: 17, c: 0x93d28f, snow: false, seed: 21 },
-  ];
+  const layers = T.ranges.map((r, i) => ({ r: [800, 720, 640][i], c: r.color, ...r }));
   layers.forEach((l, li) => {
     const n = 220, pos: number[] = [], line: number[] = [], snow: number[] = [];
     const pt = (i: number) => {
@@ -294,7 +323,9 @@ export function buildSky() {
       const w = l.f * 6, m = i / n;
       const nn = (k: number) => noise2(t * k, l.seed) * (1 - m) + noise2((t - w) * k, l.seed) * m;
       const spike = 1 - Math.abs(nn(0.5));
-      const y = l.y + l.a * (spike * 0.9 + nn(1.7) * 0.22 - 0.2);
+      // Tafelberge: oben abgeschnitten, unten steil
+      const top = l.mesa ? Math.min(1, Math.max(0, (spike - 0.55) * 5)) * 0.62 + (spike > 0.8 ? 0.1 : 0) : spike * 0.9 + nn(1.7) * 0.22;
+      const y = l.y + l.a * (top - 0.2);
       return [Math.sin(a) * l.r, y, Math.cos(a) * l.r];
     };
     for (let i = 0; i < n; i++) {
@@ -317,13 +348,13 @@ export function buildSky() {
       g.add(m);
     };
     const o = -9 + li * 3;
-    add(line, 0x4d7f97, o); add(pos, l.c, o + 1);
+    add(line, T.rangeLine, o); add(pos, l.c, o + 1);
     if (l.snow) add(snow, 0xffffff, o + 2);
   });
 
   // Wolken + Sonne
   const cm = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
-  const cb = new THREE.MeshBasicMaterial({ color: 0x4d7f97, fog: false, side: THREE.BackSide });
+  const cb = new THREE.MeshBasicMaterial({ color: T.rangeLine, fog: false, side: THREE.BackSide });
   const cg = new THREE.SphereGeometry(1, 12, 8), r = rng(4);
   const N = 9 * 5, white = new THREE.InstancedMesh(cg, cm, N), ink = new THREE.InstancedMesh(cg, cb, N), o = new THREE.Object3D();
   let k = 0;
@@ -346,17 +377,62 @@ export function cullFar(root: THREE.Object3D, eye: THREE.Vector3) {
   root.traverse((o) => { if (o.userData.near) o.visible = eye.distanceTo(o.userData.c) - o.userData.r < o.userData.near; });
 }
 
-export function buildScenery(track: Track) {
+/** Eis- und Sandflächen: liegen als dünne Haut auf der Straße. */
+function patches(track: Track) {
   const g = new THREE.Group();
-  g.add(buildTerrain(track));
-  place(track.pines, PINE, g);
-  place(track.trees, TREE, g);
-  place(track.rocks, ROCK, g);
-  g.add(tufts(track));
+  for (const p of track.def.patches ?? []) {
+    const N = 26, M = 5, ice = p.kind === 'ice';
+    const ring = (k: number, m: number, grow: number) => {
+      const a = (k / N) * Math.PI * 2, w = 1 + 0.07 * Math.sin(a * 3 + p.s) + 0.05 * Math.sin(a * 5 + p.u), f = (m / M) * w;
+      const q = track.pos(p.s + Math.cos(a) * (p.len / 2 + grow) * f, p.u + Math.sin(a) * (p.w / 2 + grow) * f);
+      return [q.x, q.y, q.z];
+    };
+    const mesh = (grow: number, lift: number, color: number, order: number) => {
+      const pos: number[] = [], idx: number[] = [];
+      for (let m = 0; m <= M; m++) for (let k = 0; k < N; k++) { const [x, y, z] = ring(k, m, grow); pos.push(x, y + lift, z); }
+      for (let m = 0; m < M; m++) for (let k = 0; k < N; k++) { const a = m * N + k, b = m * N + ((k + 1) % N); idx.push(a, a + N, b, b, a + N, b + N); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+      const me = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ color, gradientMap: ramp, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -order * 2, polygonOffsetUnits: -order * 2 }));
+      me.receiveShadow = true;
+      g.add(me);
+    };
+    mesh(0.12, 0.03, ice ? 0x4a86b8 : 0x9c5a34, 1);
+    mesh(0, 0.045, ice ? 0x9fe0ff : 0xe39a4e, 2);
+    // Glanzstreifen bzw. Rippel
+    const bits: Piece[] = [];
+    for (let i = 0; i < 5; i++) {
+      const ds = (i - 2) * p.len * 0.14, du = Math.sin(i * 2.4) * p.w * 0.22, q = track.pos(p.s + ds, p.u + du), q2 = track.pos(p.s + ds + 1, p.u + du);
+      bits.push({ g: box(ice ? 0.16 : 1.5, 0.02, ice ? 1.7 - (i % 2) * 0.7 : 0.14), c: ice ? PAL.white : 0xc77c38, p: [q.x, q.y + 0.07, q.z], r: [-Math.atan2(q2.y - q.y, 1), q.heading + (ice ? 0.5 : 0), 0], flat: true });
+    }
+    const b = cartoon(bits, false);
+    (b.material as THREE.Material).polygonOffset = false;
+    g.add(b);
+  }
+  return g;
+}
+
+export function buildScenery(track: Track) {
+  const g = new THREE.Group(), T = themeOf(track.def.theme);
+  g.add(buildTerrain(track, T), patches(track));
+  const alt = (l: Deco[], n: number, r: number) => [l.filter((_, i) => i % n !== r), l.filter((_, i) => i % n === r)];
+  if (T.plants === 'farm') { place(track.pines, PINE, g); place(track.trees, TREE, g); place(track.rocks, ROCK, g); }
+  else if (T.plants === 'snow') {
+    const [a, b] = alt(track.trees, 4, 0);
+    place([...track.pines, ...a], SNOW_PINE, g); place(b, SNOWMAN, g); place(track.rocks, ROCK, g);
+  } else {
+    // Wüste ist karger: ein Teil der Bäume wird zu Kakteen, einige zu Felsnadeln
+    const [a, b] = alt(track.pines, 5, 0);
+    place([...a, ...track.trees], CACTUS, g); place(b, SPIRE, g);
+    place(track.rocks, ROCK.map((p) => ({ ...p, c: p.c === PAL.rock ? 0xc8603a : 0xe08a56 })), g);
+  }
+  const grass = tufts(track, T);
+  grass.name = 'tufts';
+  g.add(grass);
   g.add(arch(track, track.def.startS + 1.6, 'START', '#2f8fe0'));
   g.add(arch(track, track.def.finishS, 'ZIEL', '#ff7a1a'));
   for (const s of [48, 236, 410, 880]) if (!track.cuts.some((c) => Math.abs(c.def.from - s) < 25)) g.add(bunting(track, s));
-  for (const b of track.def.barns ?? []) g.add(barn(track, b.s, b.u, b.yaw));
+  for (const b of track.def.barns ?? []) g.add(barn(track, b.s, b.u, b.yaw, T.barn));
   for (const c of track.cuts) g.add(cutSign(track, c));
   return g;
 }

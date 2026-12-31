@@ -18,6 +18,7 @@ export class AiDriver {
   private driftPlan = 0;     // Streckenmeter der zuletzt entschiedenen Kurve
   private driftYes = false;
   private driftFor = 0;
+  private lastFoam = -999;
 
   constructor(private kart: Kart, private track: Track, readonly p: Persona, private seed: number) {
     this.rand = rng(seed);
@@ -105,7 +106,7 @@ export class AiDriver {
     }
     this.driftFor = k.drifting ? this.driftFor + DT : 0;
     if (this.driftFor > 2.2) drift = false;
-    const lim = Math.sqrt((k.tune.steerG * 0.92) / Math.max(c2, c1 * 0.85, 0.004)) * p.nerve * (drift ? 1.1 : 1);
+    const lim = Math.sqrt((k.tune.steerG * 0.92 * track.gripScale) / Math.max(c2, c1 * 0.85, 0.004)) * p.nerve * (drift ? 1.1 : 1);
     let steer = clamp(-err * 3.4, -1, 1);
     if (drift && !k.drifting) steer = -Math.sign(near.curv) * Math.max(0.4, Math.abs(steer));
     if (this.slipT > 0) steer = clamp(steer * 0.4 + this.slipDir * 0.45, -1, 1);
@@ -114,7 +115,14 @@ export class AiDriver {
     this.stuckT = !k.frozen && k.speed < 2 ? this.stuckT + DT : 0;
     if (this.stuckT > 2.5) { this.stuckT = 0; k.respawn(); }
 
-    return { steer, brake: v > lim * 1.07 && k.grounded && this.slipT <= 0, drift };
+    // --- Extra: Segel und Feuerlöscher auf Geraden
+    const straight = c1 < 0.008 && c2 < 0.012 && Math.abs(at(d + v * 1.6).curv) < 0.02 && w.onRoad && !k.drifting && v > 9;
+    let extra = false;
+    if (k.extra === 'sail') extra = straight && (k.sailing || k.wind > 0.6);
+    else if (k.extra === 'foam') extra = straight && k.foamTime <= 0 && w.s - this.lastFoam > 220 && w.s > 60;
+    if (extra && k.extra === 'foam') this.lastFoam = w.s;
+
+    return { steer, brake: v > lim * 1.07 && k.grounded && this.slipT <= 0 && !k.sailing, drift, extra };
   }
 
   /** Seitlicher Versatz der gekrümmten Strecke gegenüber der Geraden voraus. */

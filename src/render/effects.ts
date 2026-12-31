@@ -28,7 +28,7 @@ export class Effects {
   private streakZ: { a: number; r: number; z: number; l: number }[] = [];
   private streakAmt = 0;
 
-  constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {
+  constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private dust = 0xf7e2b8, private grass = 0xc8ee8e) {
     const g = new THREE.IcosahedronGeometry(1, 1);
     this.mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX);
     this.line = new THREE.InstancedMesh(g, outlineMat, MAX);
@@ -89,7 +89,7 @@ export class Effects {
     if (Math.random() > rate * dt) return;
     const wh = k.wheels[Math.random() < 0.5 ? 2 : 3];
     const w = _v.set(wh.mount.x, wh.mount.y - wh.drop - 0.25, wh.mount.z - 0.2).applyMatrix4(root.matrixWorld);
-    this.puff(w.x, w.y, w.z, k.vel.x * 0.25, 1.2, k.vel.z * 0.25, k.drifting ? 0.2 : 0.14, 0.5, k.drifting ? [0xfff6e3, 0xffd23c, 0xff8a1f][k.driftLevel] : k.where.onRoad ? 0xf7e2b8 : 0xc8ee8e);
+    this.puff(w.x, w.y, w.z, k.vel.x * 0.25, 1.2, k.vel.z * 0.25, k.drifting ? 0.2 : 0.14, 0.5, k.drifting ? [0xfff6e3, 0xffd23c, 0xff8a1f][k.driftLevel] : k.where.onRoad ? this.dust : this.grass);
   }
 
   update(kart: Kart, root: THREE.Object3D, dt: number) {
@@ -102,7 +102,7 @@ export class Effects {
         this.emit--;
         const wh = kart.wheels[2 + Math.floor(Math.random() * 2)];
         const w = _v.set(wh.mount.x, wh.mount.y - wh.drop - 0.25, wh.mount.z - 0.2).applyMatrix4(root.matrixWorld);
-        const col = kart.drifting ? [0xfff6e3, 0xffd23c, 0xff8a1f][lvl] : kart.where.onRoad ? 0xf7e2b8 : 0xc8ee8e;
+        const col = kart.drifting ? [0xfff6e3, 0xffd23c, 0xff8a1f][lvl] : kart.where.onRoad ? this.dust : this.grass;
         const r = () => (Math.random() - 0.5) * 2;
         this.puff(w.x, w.y, w.z, kart.vel.x * 0.25 + r(), 0.8 + Math.random() * 1.2, kart.vel.z * 0.25 + r(), kart.drifting ? 0.2 + lvl * 0.03 : 0.13, 0.35 + Math.random() * 0.3, col);
       }
@@ -110,6 +110,10 @@ export class Effects {
     if (kart.boostTime > 0) {
       const w = _v.set(0.34, 0.1, -1.35).applyMatrix4(root.matrixWorld);
       this.puff(w.x, w.y, w.z, kart.vel.x * 0.4, 0.5, kart.vel.z * 0.4, 0.17, 0.3, Math.random() < 0.5 ? 0xff8a1f : 0xffd23c, 1);
+    }
+    if (kart.foamTime > 0) for (let i = 0; i < 2; i++) {
+      const w = _v.set((Math.random() - 0.5) * 0.4, 0.25, -1.4).applyMatrix4(root.matrixWorld), r = () => (Math.random() - 0.5) * 5;
+      this.puff(w.x, w.y, w.z, kart.vel.x * 0.3 + r(), 1 + Math.random() * 2, kart.vel.z * 0.3 + r(), 0.2, 0.3, 0xffffff, 0.5);
     }
     for (let i = 0; i < MAX; i++) {
       const p = this.parts[i];
@@ -155,7 +159,7 @@ export class Effects {
     });
 
     // --- Tempolinien
-    const want = clamp((kart.speed - 23) / 9, 0, 0.55) + (kart.boostTime > 0 ? 0.5 : 0) + kart.draft * 0.5;
+    const want = clamp((kart.speed - 23) / 9, 0, 0.55) + (kart.boostTime > 0 || kart.foamTime > 0 ? 0.5 : 0) + (kart.sailing ? 0.25 : 0) + kart.draft * 0.5;
     this.streakAmt += (Math.min(1, want) - this.streakAmt) * Math.min(1, dt * 6);
     this.streaks.visible = this.streakAmt > 0.03;
     if (this.streaks.visible) {

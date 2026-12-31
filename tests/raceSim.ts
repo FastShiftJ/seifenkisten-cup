@@ -1,12 +1,10 @@
 import { expect } from 'vitest';
-import { henTrack } from '../src/track/henTrack';
-import { Track } from '../src/track/track';
+import { Track, type TrackDef } from '../src/track/track';
 import { DT } from '../src/physics/world';
 import { DEFAULT_TUNING } from '../src/physics/tuning';
 import { autopilot } from '../src/physics/autopilot';
 import { Race } from '../src/race/race';
 
-const track = new Track(henTrack);
 const log = (...a: unknown[]) => process.stdout.write(a.join(' ') + '\n');
 
 function simulate(race: Race, playerDrift: boolean) {
@@ -18,7 +16,7 @@ function simulate(race: Race, playerDrift: boolean) {
   race.go();
   let changes = 0;
   while (!race.allDone && race.time < 160) {
-    race.step(autopilot(race.player.kart, track, { drift: playerDrift, line: 0 }));
+    race.step(autopilot(race.player.kart, race.track, { drift: playerDrift, line: 0 }));
     for (const r of race.racers) {
       const s = stat.get(r.name)!, k = r.kart;
       for (const e of k.events) { if (e.type === 'crash' && e.force > 3.4) s.crash++; if (e.type === 'respawn') s.respawn++; if (e.type === 'boost') s.drift++; }
@@ -32,7 +30,8 @@ function simulate(race: Race, playerDrift: boolean) {
 }
 
 /** n komplette Rennen fahren und prüfen, dass alle ankommen. */
-export function runRaces(name: string, first: number, count: number) {
+export function runRaces(def: TrackDef, first: number, count: number) {
+  const name = def.name, track = new Track(def);
   const race = new Race(track, { ...DEFAULT_TUNING }, true);
   for (let i = 0; i < first; i++) race.reset(); // andere Zufallsfolge je Datei
   for (let n = first; n < first + count; n++) {

@@ -5,16 +5,16 @@ type Action = 'restart' | 'respawn' | 'pause' | 'tuning' | 'confirm';
 
 /** Tastatur + Touch in einer Eingabe. Touch: linker Daumen lenkt, rechter bremst/driftet. */
 export class Input {
-  readonly state: KartInput = { steer: 0, brake: false, drift: false };
+  readonly state: KartInput = { steer: 0, brake: false, drift: false, extra: false };
   onAction: (a: Action) => void = () => {};
   onTouchUsed: () => void = () => {};
   private keys = new Set<string>();
   private stickId = -1;
   private x0 = 0;
   private touchSteer = 0;
-  private held = { brake: new Set<number>(), drift: new Set<number>() };
+  private held = { brake: new Set<number>(), drift: new Set<number>(), extra: new Set<number>() };
 
-  constructor(private pad: HTMLElement, private knob: HTMLElement, private base: HTMLElement, btn: { brake: HTMLElement; drift: HTMLElement }) {
+  constructor(private pad: HTMLElement, private knob: HTMLElement, private base: HTMLElement, btn: { brake: HTMLElement; drift: HTMLElement; extra: HTMLElement }) {
     addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
       if (/^(Arrow|Space)/.test(e.code) && !(e.target instanceof HTMLInputElement)) e.preventDefault();
@@ -53,7 +53,7 @@ export class Input {
     };
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) pad.addEventListener(t, up);
 
-    for (const k of ['brake', 'drift'] as const) {
+    for (const k of ['brake', 'drift', 'extra'] as const) {
       const el = btn[k], set = this.held[k];
       el.addEventListener('pointerdown', (e) => { e.preventDefault(); set.add(e.pointerId); el.setPointerCapture(e.pointerId); el.classList.add('on'); });
       const off = (e: PointerEvent) => { set.delete(e.pointerId); if (!set.size) el.classList.remove('on'); };
@@ -74,7 +74,7 @@ export class Input {
 
   release() {
     this.keys.clear();
-    this.held.brake.clear(); this.held.drift.clear();
+    this.held.brake.clear(); this.held.drift.clear(); this.held.extra.clear();
     this.pad.parentElement?.querySelectorAll('.on').forEach((e) => e.classList.remove('on'));
     this.dropStick();
   }
@@ -85,6 +85,7 @@ export class Input {
     s.steer = clamp(kb + this.touchSteer, -1, 1);
     s.brake = k.has('ArrowDown') || k.has('KeyS') || this.held.brake.size > 0;
     s.drift = k.has('Space') || k.has('ShiftLeft') || k.has('ShiftRight') || this.held.drift.size > 0;
+    s.extra = k.has('ArrowUp') || k.has('KeyW') || k.has('KeyE') || this.held.extra.size > 0;
     return s;
   }
 }
